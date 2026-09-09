@@ -9,7 +9,9 @@ sources:
   weworkremotely: true
   gulf: false             # Set false (abroad roles will be handled by a separate bot)
   wellfound: false        # Stub — API unavailable; set true when/if it returns
-  naukri: false           # Stub — no public API; set true if implemented
+  naukri: true            # Public unauthenticated search
+  indeed: true            # Public India RSS feed
+  iimjobs: true           # Public analytics & consulting RSS/search
   company_careers: true
   linkedin_email: true    # Requires Gmail API creds (see README)
 
@@ -95,6 +97,9 @@ company_targets:
 
 # --------------- FILTER CRITERIA ---------------
 filters:
+  # Check live URLs (HTTP status, landing redirects, closed text)
+  check_live_urls: true
+
   # Job title must contain at least one of these keywords (case-insensitive)
   title_keywords:
     - Business Analyst

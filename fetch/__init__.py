@@ -19,6 +19,8 @@ from .remoteok import fetch as fetch_remoteok
 from .weworkremotely import fetch as fetch_weworkremotely
 from .wellfound import fetch as fetch_wellfound
 from .naukri import fetch as fetch_naukri
+from .indeed import fetch as fetch_indeed
+from .iimjobs import fetch as fetch_iimjobs
 from .company_careers import fetch as fetch_company_careers
 from .linkedin_email import fetch as fetch_linkedin_email
 from .gulf import fetch as fetch_gulf
@@ -28,6 +30,8 @@ __all__ = [
     "fetch_weworkremotely",
     "fetch_wellfound",
     "fetch_naukri",
+    "fetch_indeed",
+    "fetch_iimjobs",
     "fetch_company_careers",
     "fetch_linkedin_email",
     "fetch_gulf",

@@ -12,7 +12,9 @@ Filtering pipeline (in order):
 
 import hashlib
 import logging
+import re
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 from dateutil import parser as dateparser
 
 logger = logging.getLogger(__name__)
@@ -160,7 +162,68 @@ def tag_visa_sponsorship(job: dict, visa_keywords: list[str], body_text: str = "
     return False, None
 
 
-def check_url_live_and_body(url: str, timeout: int = 5) -> tuple[bool, str]:
+CLOSED_INDICATORS = [
+    "no longer accepting applications",
+    "position filled",
+    "job expired",
+    "job is no longer available",
+    "this position has been closed",
+    "job listing has expired",
+    "page not found",
+    "404 - ",
+    "404 not found",
+    "job is inactive",
+    "this vacancy is closed",
+    "not currently accepting applications",
+    "posting has expired",
+    "requisition has been closed",
+    "opening is closed",
+    "no longer active",
+]
+
+
+def _is_generic_landing_redirect(original_url: str, final_url: str) -> bool:
+    """
+    Detect if a specific job posting URL was redirected to a generic career landing or search page.
+    """
+    if not original_url or not final_url:
+        return False
+
+    orig_p = urlparse(original_url)
+    final_p = urlparse(final_url)
+
+    orig_path = orig_p.path.rstrip("/").lower()
+    final_path = final_p.path.rstrip("/").lower()
+
+    if orig_path == final_path:
+        return False
+
+    generic_paths = {
+        "",
+        "/",
+        "/careers",
+        "/jobs",
+        "/search",
+        "/search-results",
+        "/en-us/careers",
+        "/en-us/jobs",
+        "/en/careers",
+        "/en/jobs",
+        "/career-opportunities",
+    }
+
+    if final_path in generic_paths:
+        return True
+
+    job_indicators = ["/job/", "/jobs/", "/requisition", "/view/", "/posting/", "/apply/", "/p/"]
+    if any(ind in orig_path for ind in job_indicators):
+        if final_path in ("", "/") or final_path.endswith("/careers") or final_path.endswith("/jobs") or final_path.endswith("/search"):
+            return True
+
+    return False
+
+
+def check_url_live_and_body(url: str, timeout: int = 6) -> tuple[bool, str]:
     """
     Perform a lightweight HEAD/GET request to verify if listing is still active.
     Returns (is_live, body_sample_text).
@@ -169,28 +232,26 @@ def check_url_live_and_body(url: str, timeout: int = 5) -> tuple[bool, str]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
-    closed_indicators = [
-        "no longer accepting applications",
-        "position filled",
-        "job expired",
-        "job is no longer available",
-        "this position has been closed",
-        "job listing has expired",
-    ]
     try:
         resp = requests.head(url, headers=headers, allow_redirects=True, timeout=timeout)
-        if resp.status_code in (404, 410):
+        # Reject 4xx (except 405 Method Not Allowed which we test via GET) and 5xx
+        if resp.status_code >= 400 and resp.status_code != 405:
+            return False, ""
+
+        if _is_generic_landing_redirect(url, resp.url):
+            return False, ""
+
+        resp = requests.get(url, headers=headers, allow_redirects=True, timeout=timeout)
+        if resp.status_code >= 400:
+            return False, ""
+
+        if _is_generic_landing_redirect(url, resp.url):
             return False, ""
 
         body_sample = ""
-        if resp.status_code not in (404, 410):
-            resp = requests.get(url, headers=headers, allow_redirects=True, timeout=timeout)
-            if resp.status_code in (404, 410):
-                return False, ""
-
-        if resp.status_code == 200 and "html" in resp.headers.get("content-type", "").lower():
+        if "html" in resp.headers.get("content-type", "").lower():
             body_sample = resp.text[:30000].lower()
-            if any(indicator in body_sample for indicator in closed_indicators):
+            if any(indicator in body_sample for indicator in CLOSED_INDICATORS):
                 return False, ""
 
         return True, body_sample
@@ -199,17 +260,106 @@ def check_url_live_and_body(url: str, timeout: int = 5) -> tuple[bool, str]:
         return True, ""
 
 
-def is_url_live(url: str, timeout: int = 5) -> bool:
+def is_url_live(url: str, timeout: int = 6) -> bool:
     """Convenience wrapper for backward compatibility in tests."""
     is_live, _ = check_url_live_and_body(url, timeout=timeout)
     return is_live
+
+
+def score_relevance(job: dict, config: dict) -> float:
+    """
+    Score a job listing (0-100) based on user profile fit:
+      - 3 YOE
+      - Business Analyst, Product Analyst, Analytics Consultant, FinOps Analyst
+      - Banking / FinOps / Consulting background
+      - Target companies list (company_targets)
+      - ₹10 LPA+ comp floor
+    """
+    title = (job.get("title") or "").lower()
+    desc = (job.get("description") or "").lower()
+    company = (job.get("company") or "").lower()
+    source = (job.get("source") or "").lower()
+    combined = f"{title} {desc}"
+
+    score = 0.0
+
+    # 1. Title Closeness (Max 35 pts)
+    tier1_titles = [
+        "business analyst",
+        "product analyst",
+        "analytics consultant",
+        "finops analyst",
+    ]
+    tier2_titles = [
+        "data analyst",
+        "operations analyst",
+        "strategy analyst",
+        "consultant",
+        "decision analytics",
+    ]
+    if any(t in title for t in tier1_titles):
+        score += 35.0
+    elif any(t in title for t in tier2_titles):
+        score += 20.0
+    elif "analyst" in title:
+        score += 10.0
+
+    # 2. Seniority & Experience Fit (~3 YOE target) (Max 25 pts)
+    yoe_2_4 = re.search(r"\b(?:2|3|4)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
+    title_mid = re.search(r"\b(?:ii|2|associate|senior analyst|lead analyst)\b", title)
+    yoe_senior = re.search(r"\b(?:5|6|7|8|9|10)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
+    yoe_entry = re.search(r"\b(?:0|1)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
+
+    if yoe_2_4 or title_mid:
+        score += 25.0
+    elif yoe_senior or yoe_entry:
+        score += 5.0
+    else:
+        # Standard unmentioned experience listing
+        score += 15.0
+
+    # 3. Target Company Match (Max 25 pts)
+    target_names = []
+    for ct in config.get("company_targets", []):
+        if isinstance(ct, dict) and ct.get("enabled", True):
+            name = ct.get("name", "").lower()
+            if name:
+                target_names.append(name)
+
+    top_firms = [
+        "wells fargo", "american express", "amex", "jpmorgan", "chase", "mastercard",
+        "citi", "citibank", "barclays", "deutsche bank", "visa", "paypal", "walmart",
+        "target", "fractal", "tiger analytics", "genpact", "wns", "freshworks",
+        "phonepe", "razorpay", "swiggy", "goldman sachs", "hsbc", "morgan stanley",
+        "mckinsey", "bain", "bcg", "deloitte", "pwc", "ey", "kpmg", "accenture"
+    ]
+    all_targets = set(target_names + top_firms)
+
+    if any(t in company or t in source for t in all_targets) or source.endswith("careers"):
+        score += 25.0
+    else:
+        score += 10.0
+
+    # 4. Domain & Comp Fit (Max 15 pts)
+    domain_keywords = [
+        "banking", "fintech", "payments", "finops", "financial services",
+        "consulting", "wealth", "capital markets", "credit card", "cards",
+        "fraud", "risk", "investment", "treasury", "compliance", "bfsi"
+    ]
+    if any(k in combined for k in domain_keywords):
+        score += 10.0
+
+    if job.get("comp_flagged"):
+        score += 5.0
+
+    return min(100.0, score)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Main filter function
 # ─────────────────────────────────────────────────────────────────────────────
 
-def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_live_urls: bool = False) -> list[dict]:
+def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_live_urls: bool | None = None) -> list[dict]:
     """
     Filter a list of normalized job dicts according to config.yaml rules.
 
@@ -223,8 +373,12 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
         Filtered list of job dicts, annotated with:
         - `comp_flagged: True` if comp >= floor.
         - `visa_flagged: True` if visa/relocation keywords matched.
+        - `relevance_score: float` (0-100) profile fit score.
+        - `highlighted: True` if relevance_score >= 60.
     """
     filters = config.get("filters", {})
+    if check_live_urls is None:
+        check_live_urls = filters.get("check_live_urls", False)
     title_keywords = filters.get("title_keywords", [])
     exclude_keywords = filters.get("exclude_title_keywords", [])
     target_locations = filters.get("locations", [])
@@ -319,8 +473,16 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
         if is_visa:
             job["visa_matched_term"] = visa_term
 
+        # 9. Relevance Scoring & Highlighting
+        score = score_relevance(job, config)
+        job["relevance_score"] = score
+        job["highlighted"] = bool(score >= 60.0)
+
         stats["passed"] += 1
         passed.append(job)
+
+    # Sort passed listings descending by relevance score
+    passed.sort(key=lambda j: j.get("relevance_score", 0.0), reverse=True)
 
     logger.info(
         "Filter results: %d total → %d passed | "

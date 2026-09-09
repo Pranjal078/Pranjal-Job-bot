@@ -43,6 +43,16 @@ def _escape_html(text: str) -> str:
     )
 
 
+def _is_company_job(job: dict) -> bool:
+    """Check if a job is from a direct company career page."""
+    src = job.get("source", "")
+    return (
+        src.endswith("Careers")
+        or src == "Company Careers"
+        or bool(job.get("is_company_career"))
+    )
+
+
 def _format_job_html(job: dict) -> str:
     """Format a single job as an HTML snippet for Telegram."""
     title = _escape_html(job.get("title", "Untitled"))
@@ -54,6 +64,7 @@ def _format_job_html(job: dict) -> str:
     comp_str = _escape_html(comp) if comp else "—"
     flagged = "💰✅ " if job.get("comp_flagged") else ""
     visa_badge = "✈️ <b>[Visa/Relocation]</b> " if job.get("visa_flagged") else ""
+    highlight_badge = "⭐ " if job.get("highlighted") else ""
     posted = job.get("posted_date", "")
     if posted:
         try:
@@ -62,7 +73,7 @@ def _format_job_html(job: dict) -> str:
             posted = posted[:10]
 
     return (
-        f'• {visa_badge}<b><a href="{url}">{title}</a></b> @ {company}\n'
+        f'• {highlight_badge}{visa_badge}<b><a href="{url}">{title}</a></b> @ {company}\n'
         f'  📍 {location}  {flagged}💰 {comp_str}  📅 {posted}\n'
     )
 
@@ -76,27 +87,25 @@ def _format_job_plain(job: dict) -> str:
     comp = job.get("comp_if_available") or "—"
     flagged = " ✅ COMP≥FLOOR" if job.get("comp_flagged") else ""
     visa_badge = " ✈️ [VISA/RELOCATION]" if job.get("visa_flagged") else ""
+    highlight_badge = "⭐ [TOP MATCH] " if job.get("highlighted") else ""
     posted = job.get("posted_date", "")[:10]
     return (
-        f"• {title} @ {company}{visa_badge}\n"
+        f"• {highlight_badge}{title} @ {company}{visa_badge}\n"
         f"  📍 {location}  💰 {comp}{flagged}  📅 {posted}\n"
         f"  {url}\n"
     )
 
 
-def _build_messages(jobs: list[dict], max_per_msg: int = 10) -> list[str]:
+def _build_messages_for_group(jobs: list[dict], group_title: str, group_icon: str, max_per_msg: int = 10) -> list[str]:
     """
-    Split jobs into paginated Telegram-safe HTML message strings.
-
-    Groups jobs by source for readability. Ensures each message is
-    within Telegram's 4096-char limit.
+    Split jobs of a specific category into paginated Telegram-safe HTML message strings.
     """
     if not jobs:
         return []
 
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     header = (
-        f"🔔 <b>Job Alert Digest</b> — {now_str}\n"
+        f"{group_icon} <b>{group_title} Digest</b> — {now_str}\n"
         f"📋 {len(jobs)} new listing(s) found\n\n"
     )
 
@@ -141,6 +150,13 @@ def _build_messages(jobs: list[dict], max_per_msg: int = 10) -> list[str]:
     return messages
 
 
+def _build_messages(jobs: list[dict], max_per_msg: int = 10) -> list[str]:
+    """
+    Default combined message builder for backward compatibility.
+    """
+    return _build_messages_for_group(jobs, "Job Alert", "🔔", max_per_msg=max_per_msg)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Telegram sender
 # ─────────────────────────────────────────────────────────────────────────────
@@ -169,7 +185,9 @@ def _send_telegram(token: str, chat_id: str, messages: list[str]) -> bool:
 
 def send_telegram(jobs: list[dict], config: dict) -> bool:
     """
-    Send the job digest via Telegram.
+    Send the job digest via Telegram, split into two separate messages:
+      1. 🏢 Company Career Pages
+      2. 🌐 Job Platforms
 
     Args:
         jobs:   Filtered list of new job dicts.
@@ -185,16 +203,43 @@ def send_telegram(jobs: list[dict], config: dict) -> bool:
         logger.warning("TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set. Skipping Telegram notification.")
         return False
 
-    tg_config = config.get("notification", {}).get("telegram", {})
-    max_per_msg = tg_config.get("max_jobs_per_message", 10)
-
-    messages = _build_messages(jobs, max_per_msg=max_per_msg)
-    if not messages:
+    if not jobs:
         logger.info("No new jobs to notify about.")
         return True
 
-    logger.info("Sending %d Telegram message(s) for %d jobs...", len(messages), len(jobs))
-    return _send_telegram(token, chat_id, messages)
+    tg_config = config.get("notification", {}).get("telegram", {})
+    max_per_msg = tg_config.get("max_jobs_per_message", 10)
+
+    company_jobs = [j for j in jobs if _is_company_job(j)]
+    platform_jobs = [j for j in jobs if not _is_company_job(j)]
+
+    all_success = True
+
+    # 1. Company Career Pages Digest
+    if company_jobs:
+        logger.info("Sending Company Career Pages digest (%d jobs)...", len(company_jobs))
+        c_msgs = _build_messages_for_group(
+            company_jobs,
+            group_title="Company Career Pages",
+            group_icon="🏢",
+            max_per_msg=max_per_msg,
+        )
+        if not _send_telegram(token, chat_id, c_msgs):
+            all_success = False
+
+    # 2. Job Platforms Digest
+    if platform_jobs:
+        logger.info("Sending Job Platforms digest (%d jobs)...", len(platform_jobs))
+        p_msgs = _build_messages_for_group(
+            platform_jobs,
+            group_title="Job Platforms",
+            group_icon="🌐",
+            max_per_msg=max_per_msg,
+        )
+        if not _send_telegram(token, chat_id, p_msgs):
+            all_success = False
+
+    return all_success
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -322,29 +367,44 @@ def notify(jobs: list[dict], config: dict, dry_run: bool = False) -> bool:
 
 
 def _print_dry_run(jobs: list[dict]):
-    """Print a formatted digest to stdout (for --dry-run mode)."""
+    """Print a formatted digest to stdout (for --dry-run mode), split into 2 sections."""
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     print(f"\n{'='*60}")
     print(f"🔔 DRY RUN — Job Alert Digest — {now_str}")
     print(f"   {len(jobs)} new listing(s) found")
     print(f"{'='*60}")
 
-    by_source: dict[str, list] = {}
-    for job in jobs:
-        by_source.setdefault(job.get("source", "Other"), []).append(job)
+    company_jobs = [j for j in jobs if _is_company_job(j)]
+    platform_jobs = [j for j in jobs if not _is_company_job(j)]
 
-    for source, source_jobs in by_source.items():
-        print(f"\n── {source} ({len(source_jobs)} jobs) ──")
-        for job in source_jobs:
-            title = job.get("title", "Untitled")
-            company = job.get("company", "Unknown")
-            location = job.get("location", "—")
-            url = job.get("url", "#")
-            comp = job.get("comp_if_available") or "—"
-            flagged = " ✅ COMP≥FLOOR" if job.get("comp_flagged") else ""
-            posted = job.get("posted_date", "")[:10]
-            print(f"  • {title} @ {company}")
-            print(f"    📍 {location}  💰 {comp}{flagged}  📅 {posted}")
-            print(f"    🔗 {url}")
+    def _print_group(group_jobs: list[dict], group_title: str, icon: str):
+        print(f"\n{icon} {group_title.upper()} ({len(group_jobs)} jobs)")
+        print(f"{'-'*50}")
+        by_source: dict[str, list] = {}
+        for job in group_jobs:
+            by_source.setdefault(job.get("source", "Other"), []).append(job)
+
+        for source, s_jobs in by_source.items():
+            print(f"\n── {source} ({len(s_jobs)} jobs) ──")
+            for job in s_jobs:
+                title = job.get("title", "Untitled")
+                company = job.get("company", "Unknown")
+                location = job.get("location", "—")
+                url = job.get("url", "#")
+                comp = job.get("comp_if_available") or "—"
+                flagged = " ✅ COMP≥FLOOR" if job.get("comp_flagged") else ""
+                star = " ⭐ [TOP MATCH]" if job.get("highlighted") else ""
+                visa = " ✈️ [VISA/RELOCATION]" if job.get("visa_flagged") else ""
+                score = job.get("relevance_score")
+                score_str = f" [Score: {score:.0f}]" if score is not None else ""
+                posted = job.get("posted_date", "")[:10]
+                print(f"  •{star}{visa} {title} @ {company}{score_str}")
+                print(f"    📍 {location}  💰 {comp}{flagged}  📅 {posted}")
+                print(f"    🔗 {url}")
+
+    if company_jobs:
+        _print_group(company_jobs, "Company Career Pages", "🏢")
+    if platform_jobs:
+        _print_group(platform_jobs, "Job Platforms", "🌐")
 
     print(f"\n{'='*60}\n")

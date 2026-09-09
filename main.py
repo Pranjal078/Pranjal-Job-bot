@@ -61,6 +61,8 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
         fetch_weworkremotely,
         fetch_wellfound,
         fetch_naukri,
+        fetch_indeed,
+        fetch_iimjobs,
         fetch_company_careers,
         fetch_linkedin_email,
         fetch_gulf,
@@ -72,9 +74,11 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
     source_map = {
         "remoteok":       (fetch_remoteok,        sources_config.get("remoteok", True)),
         "weworkremotely": (fetch_weworkremotely,   sources_config.get("weworkremotely", True)),
-        "gulf":           (fetch_gulf,             sources_config.get("gulf", True)),
+        "gulf":           (fetch_gulf,             sources_config.get("gulf", False)),
         "wellfound":      (fetch_wellfound,        sources_config.get("wellfound", False)),
-        "naukri":         (fetch_naukri,           sources_config.get("naukri", False)),
+        "naukri":         (fetch_naukri,           sources_config.get("naukri", True)),
+        "indeed":         (fetch_indeed,           sources_config.get("indeed", True)),
+        "iimjobs":        (fetch_iimjobs,          sources_config.get("iimjobs", True)),
         "company_careers":(fetch_company_careers,  sources_config.get("company_careers", True)),
         "linkedin_email": (fetch_linkedin_email,   sources_config.get("linkedin_email", True)),
     }
@@ -118,7 +122,8 @@ def run(config: dict, dry_run: bool = False, only_source: str | None = None, lim
         logger.info("=== STEP 2: Filtering and deduplication ===")
         seen_hashes = store.get_seen_hashes()
         logger.info("Known seen jobs in DB: %d", len(seen_hashes))
-        new_jobs = apply_filters(raw_jobs, config, seen_hashes)
+        check_live = config.get("filters", {}).get("check_live_urls", True)
+        new_jobs = apply_filters(raw_jobs, config, seen_hashes, check_live_urls=check_live)
         logger.info("New jobs after filtering: %d", len(new_jobs))
 
         if limit and len(new_jobs) > limit:

@@ -9,10 +9,11 @@ A daily-run bot that pulls fresh job listings from public APIs and feeds, dedupl
 ## What It Does
 
 Every day (configurable cron), the bot:
-1. **Fetches** listings from RemoteOK, We Work Remotely, six company career pages, and LinkedIn job-alert emails you already receive
-2. **Filters** by title keywords, location, posting age (7 days), and compensation floor
-3. **Deduplicates** using a local SQLite database — you only see each listing once
-4. **Sends** a grouped, formatted Telegram digest (or email fallback)
+1. **Fetches** listings from 19 target company career pages (JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs, Naukri), and LinkedIn alert emails.
+2. **Filters & Verifies** by title keywords, location (India/Remote), experience (~3 YOE), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
+3. **Scores & Ranks** each listing against your profile, visually highlighting top matches with `⭐`.
+4. **Deduplicates** using a local SQLite database — you only see each listing once.
+5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**.
 
 ---
 
@@ -22,21 +23,28 @@ Every day (configurable cron), the bot:
 Job_search_bot/
 ├── config.yaml              ← Edit this to change your criteria
 ├── main.py                  ← Orchestrator (fetch → filter → store → notify)
-├── filter.py                ← Keyword / location / age / dedup logic
+├── filter.py                ← Keyword / location / exp / live URL / ranking logic
 ├── store.py                 ← SQLite dedup store
-├── notify.py                ← Telegram + email sender
+├── notify.py                ← Telegram two-message split + email fallback
 ├── setup_gmail.py           ← One-time Gmail OAuth2 setup
 ├── requirements.txt
 ├── .env.example             ← Copy to .env and fill in credentials
 ├── fetch/
+│   ├── company_careers.py   ← 19 company career fetchers (Workday, Oracle, SmartRecruiters, etc.)
+│   ├── indeed.py            ← Indeed India public RSS feed
+│   ├── iimjobs.py           ← IIMJobs public analytics & consulting RSS
+│   ├── naukri.py            ← Naukri public search API
 │   ├── remoteok.py          ← RemoteOK public JSON API
 │   ├── weworkremotely.py    ← We Work Remotely RSS
-│   ├── company_careers.py   ← HSBC, Wells Fargo, Amex, JPMC, Mastercard, Walmart
-│   ├── linkedin_email.py    ← Parse LinkedIn job-alert emails (Gmail API / IMAP)
+│   ├── linkedin_email.py    ← Parse LinkedIn job-alert emails (Gmail API)
 │   ├── wellfound.py         ← Stub (API unavailable)
-│   └── naukri.py            ← Stub (no public API)
+│   └── gulf.py              ← Gulf/Middle East public feeds (disabled)
 ├── tests/
 │   ├── test_filter.py
+│   ├── test_ranking.py      ← Relevance scoring & profile ranking tests
+│   ├── test_two_message_split.py ← Telegram two-message split & badge tests
+│   ├── test_visa_and_live_filter.py ← Dead URL, generic redirect & closed text tests
+│   ├── test_company_careers.py
 │   ├── test_store.py
 │   └── test_fetch_remoteok.py
 └── .github/workflows/
@@ -207,31 +215,51 @@ Use [crontab.guru](https://crontab.guru) to calculate your time.
 
 ---
 
-## Digest Format (Telegram)
+## Digest Format (Telegram v2)
+
+The bot delivers alerts as **two separate, dedicated Telegram messages**:
+
+### Message 1: 🏢 Company Career Pages
+Direct postings from target enterprise career sites (JPMorgan Chase, Wells Fargo, Mastercard, American Express, Citi, Barclays, Deutsche Bank, Visa, PayPal, Walmart Global Tech, Target, Fractal Analytics, Tiger Analytics, Genpact, WNS, Freshworks, PhonePe, Razorpay, Swiggy, etc.):
 
 ```
-🔔 Job Alert Digest — 2024-01-15 06:00 UTC
-📋 8 new listing(s) found
+🏢 Company Career Pages Digest — 2024-01-15 06:00 UTC
+📋 5 new listing(s) found
+
+── Wells Fargo Careers ──
+• ⭐ Business Analyst II @ Wells Fargo
+  📍 Bangalore, India  💰 —  📅 Jan 14
+
+── Mastercard Careers ──
+• ⭐ ✈️ [Visa/Relocation] Senior Analyst, Payments @ Mastercard
+  📍 Gurgaon, India  💰 —  📅 Jan 13
+```
+
+### Message 2: 🌐 Job Platforms
+Matches from RemoteOK, WeWorkRemotely, LinkedIn Job Alerts, and the new Indian job platforms: **Indeed India**, **IIMJobs**, and **Naukri**:
+
+```
+🌐 Job Platforms Digest — 2024-01-15 06:00 UTC
+📋 4 new listing(s) found
+
+── Indeed ──
+• ⭐ Product Analyst @ FinTech Venture
+  📍 Gurgaon, India  💰 —  📅 Jan 15
+
+── IIMJobs ──
+• ⭐ Analytics Consultant @ Top Tier Consulting
+  📍 Delhi NCR  💰 18-24 LPA ✅  📅 Jan 14
 
 ── RemoteOK ──
 • Data Analyst @ Stripe
   📍 Remote  💰 $90,000 – $120,000 USD/yr ✅  📅 Jan 14
-
-• Product Analyst @ Notion
-  📍 Remote  💰 —  📅 Jan 15
-
-── WeWorkRemotely ──
-• Business Analyst @ Acme Corp
-  📍 WORLDWIDE  💰 —  📅 Jan 14
-
-── JPMC Careers ──
-• Data Analyst, Consumer Banking @ JPMorgan Chase
-  📍 Gurgaon, India  💰 —  📅 Jan 13
 ```
 
-**`✅`** next to compensation means it meets your `comp_floor_lpa` threshold.
-
-If more than 10 jobs are found, they're split across multiple paginated messages.
+### Visual Badges & Ranking
+- **`⭐` (Top Match)**: Highlighted listing scored >= 60 on composite profile fit (~3 YOE, target titles, target company pedigree, banking/fintech/consulting domain). Top-scoring jobs are ranked first in every message.
+- **`✈️ [Visa/Relocation]`**: Mentions visa sponsorship or relocation assistance.
+- **`💰✅`**: Meets or exceeds the configured compensation floor (`comp_floor_lpa`).
+- **Dead URL Filter**: Every listing is verified live (rejects HTTP >= 400, generic landing page redirects, and closed job postings) before delivery.
 
 ---
 
