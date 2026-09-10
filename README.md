@@ -9,8 +9,8 @@ A daily-run bot that pulls fresh job listings from public APIs and feeds, dedupl
 ## What It Does
 
 Every day (configurable cron), the bot:
-1. **Fetches** listings from 19 target company career pages (JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs, Naukri), and LinkedIn alert emails.
-2. **Filters & Verifies** by title keywords, location (India/Remote), experience (~3 YOE), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
+1. **Fetches** listings from 24 target company career pages (PwC, Oliver Wyman, Booz Allen, Roland Berger, Kearney, JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs, Naukri), and LinkedIn alert emails.
+2. **Filters & Verifies** by title keywords (including Management/Strategy Consulting), location (India/Remote), experience (~3 YOE), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
 3. **Scores & Ranks** each listing against your profile, visually highlighting top matches with `⭐`.
 4. **Deduplicates** using a local SQLite database — you only see each listing once.
 5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**.
@@ -30,7 +30,7 @@ Job_search_bot/
 ├── requirements.txt
 ├── .env.example             ← Copy to .env and fill in credentials
 ├── fetch/
-│   ├── company_careers.py   ← 19 company career fetchers (Workday, Oracle, SmartRecruiters, etc.)
+│   ├── company_careers.py   ← 24 company career fetchers (Workday, Oracle, SmartRecruiters, etc.)
 │   ├── indeed.py            ← Indeed India public RSS feed
 │   ├── iimjobs.py           ← IIMJobs public analytics & consulting RSS
 │   ├── naukri.py            ← Naukri public search API
@@ -220,7 +220,7 @@ Use [crontab.guru](https://crontab.guru) to calculate your time.
 The bot delivers alerts as **two separate, dedicated Telegram messages**:
 
 ### Message 1: 🏢 Company Career Pages
-Direct postings from target enterprise career sites (JPMorgan Chase, Wells Fargo, Mastercard, American Express, Citi, Barclays, Deutsche Bank, Visa, PayPal, Walmart Global Tech, Target, Fractal Analytics, Tiger Analytics, Genpact, WNS, Freshworks, PhonePe, Razorpay, Swiggy, etc.):
+Direct postings from target enterprise career sites (PwC, Oliver Wyman, Booz Allen Hamilton, Roland Berger, Kearney, JPMorgan Chase, Wells Fargo, Mastercard, American Express, Citi, Barclays, Deutsche Bank, Visa, PayPal, Walmart Global Tech, Target, Fractal Analytics, Tiger Analytics, Genpact, WNS, Freshworks, PhonePe, Razorpay, Swiggy, etc.):
 
 ```
 🏢 Company Career Pages Digest — 2024-01-15 06:00 UTC

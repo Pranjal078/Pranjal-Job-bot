@@ -79,6 +79,30 @@ class TestRelevanceScoring:
         # 10 (analyst) + 5 (junior) + 10 (company) = 25
         assert score <= 30.0
 
+    def test_consulting_role_top_score(self):
+        job = {
+            "title": "Senior Consultant - Strategy & Operations",
+            "company": "Oliver Wyman",
+            "description": "Looking for a consultant with 3 years experience in management consulting and financial services.",
+            "source": "Oliver Wyman Careers",
+            "comp_flagged": True,
+        }
+        score = score_relevance(job, CONFIG)
+        # 35 (title) + 25 (senior consultant / 3 yrs) + 25 (Oliver Wyman) + 10 (consulting) + 5 (comp) = 100
+        assert score >= 95.0
+
+    def test_management_consultant_pwc_score(self):
+        job = {
+            "title": "Management Consultant",
+            "company": "PwC",
+            "description": "3+ years experience driving strategic transformation.",
+            "source": "PwC Careers",
+            "comp_flagged": False,
+        }
+        score = score_relevance(job, CONFIG)
+        # 35 (title) + 25 (3 yrs) + 25 (PwC) + 10 (consulting) = 95
+        assert score >= 90.0
+
 
 class TestRelevanceRankingInApplyFilters:
     def test_apply_filters_sorts_descending_by_relevance(self):

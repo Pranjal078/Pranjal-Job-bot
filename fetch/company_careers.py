@@ -11,10 +11,11 @@ Strategy per company:
   - Fall back gracefully with a log message if an endpoint fails
   - Never scrape authenticated or JS-rendered pages
 
-Companies supported (19 live API integrations):
+Companies supported (24 live API integrations):
   Wells Fargo, American Express, JPMorgan Chase, Mastercard, Walmart Global Tech,
   Citi, Barclays, Deutsche Bank, PayPal, Fractal Analytics, Genpact, Target,
-  Visa, Freshworks, WNS, Swiggy, PhonePe, Razorpay, Tiger Analytics.
+  Visa, Freshworks, WNS, Swiggy, PhonePe, Razorpay, Tiger Analytics,
+  PwC, Oliver Wyman, Booz Allen Hamilton, Roland Berger, Kearney.
 
 Companies skipped (no unauthenticated public API):
   HSBC, Standard Chartered, Goldman Sachs, LatentView Analytics, ZS Associates,
@@ -370,6 +371,43 @@ def _fetch_tiger() -> list[dict]:
     return _fetch_workable(company_name="Tiger Analytics", account_slug="tiger-analytics")
 
 
+# ── Priority 3: Consulting targets ──────────────────────────────────────────
+
+def _fetch_pwc() -> list[dict]:
+    return _fetch_workday(
+        company_name="PwC",
+        cxs_url="https://pwc.wd3.myworkdayjobs.com/wday/cxs/pwc/Global_Experienced_Careers/jobs",
+        web_prefix="https://pwc.wd3.myworkdayjobs.com/en-US/Global_Experienced_Careers",
+        search_text="consultant",
+    )
+
+
+def _fetch_oliver_wyman() -> list[dict]:
+    return _fetch_workday(
+        company_name="Oliver Wyman",
+        cxs_url="https://mmc.wd1.myworkdayjobs.com/wday/cxs/mmc/Careers/jobs",
+        web_prefix="https://mmc.wd1.myworkdayjobs.com/en-US/Careers",
+        search_text="consultant",
+    )
+
+
+def _fetch_booz_allen() -> list[dict]:
+    return _fetch_workday(
+        company_name="Booz Allen Hamilton",
+        cxs_url="https://bah.wd1.myworkdayjobs.com/wday/cxs/bah/BAH_Jobs/jobs",
+        web_prefix="https://bah.wd1.myworkdayjobs.com/en-US/BAH_Jobs",
+        search_text="consultant",
+    )
+
+
+def _fetch_roland_berger() -> list[dict]:
+    return _fetch_smartrecruiters(company_name="Roland Berger", company_id="RolandBerger", query="consultant")
+
+
+def _fetch_kearney() -> list[dict]:
+    return _fetch_smartrecruiters(company_name="Kearney", company_id="kearney", query="consultant")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Dispatcher
 # ─────────────────────────────────────────────────────────────────────────────
@@ -402,6 +440,13 @@ _FETCHERS = {
     # Priority 2: Greenhouse & Workable targets
     "razorpay": _fetch_razorpay,
     "tiger": _fetch_tiger,
+
+    # Priority 3: Consulting targets
+    "pwc": _fetch_pwc,
+    "oliver_wyman": _fetch_oliver_wyman,
+    "booz_allen": _fetch_booz_allen,
+    "roland_berger": _fetch_roland_berger,
+    "kearney": _fetch_kearney,
 }
 
 

@@ -94,6 +94,23 @@ company_targets:
     type: swiggy
     enabled: true
 
+  # Strategy, Management & Operations Consulting
+  - name: PwC
+    type: pwc
+    enabled: true
+  - name: Oliver Wyman
+    type: oliver_wyman
+    enabled: true
+  - name: Booz Allen Hamilton
+    type: booz_allen
+    enabled: true
+  - name: Roland Berger
+    type: roland_berger
+    enabled: true
+  - name: Kearney
+    type: kearney
+    enabled: true
+
 
 # --------------- FILTER CRITERIA ---------------
 filters:
@@ -105,6 +122,11 @@ filters:
     - Business Analyst
     - Product Analyst
     - Analytics Consultant
+    - Management Consultant
+    - Strategy Consultant
+    - Associate Consultant
+    - Senior Consultant
+    - Strategy & Operations
     - FinOps Analyst
     - Data Analyst
     - Analyst

@@ -289,6 +289,12 @@ def score_relevance(job: dict, config: dict) -> float:
         "product analyst",
         "analytics consultant",
         "finops analyst",
+        "management consultant",
+        "strategy consultant",
+        "senior consultant",
+        "associate consultant",
+        "strategy & operations",
+        "strategy and operations",
     ]
     tier2_titles = [
         "data analyst",
@@ -301,12 +307,12 @@ def score_relevance(job: dict, config: dict) -> float:
         score += 35.0
     elif any(t in title for t in tier2_titles):
         score += 20.0
-    elif "analyst" in title:
+    elif "analyst" in title or "consultant" in title:
         score += 10.0
 
     # 2. Seniority & Experience Fit (~3 YOE target) (Max 25 pts)
     yoe_2_4 = re.search(r"\b(?:2|3|4)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
-    title_mid = re.search(r"\b(?:ii|2|associate|senior analyst|lead analyst)\b", title)
+    title_mid = re.search(r"\b(?:ii|2|associate|senior analyst|lead analyst|senior consultant|consultant ii)\b", title)
     yoe_senior = re.search(r"\b(?:5|6|7|8|9|10)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
     yoe_entry = re.search(r"\b(?:0|1)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
 
@@ -331,7 +337,10 @@ def score_relevance(job: dict, config: dict) -> float:
         "citi", "citibank", "barclays", "deutsche bank", "visa", "paypal", "walmart",
         "target", "fractal", "tiger analytics", "genpact", "wns", "freshworks",
         "phonepe", "razorpay", "swiggy", "goldman sachs", "hsbc", "morgan stanley",
-        "mckinsey", "bain", "bcg", "deloitte", "pwc", "ey", "kpmg", "accenture"
+        "mckinsey", "bain", "bcg", "deloitte", "pwc", "ey", "kpmg", "accenture",
+        "oliver wyman", "booz allen", "roland berger", "kearney", "at kearney",
+        "alvarez & marsal", "alvarez and marsal", "fti consulting", "slalom",
+        "protiviti", "publicis sapient", "capgemini"
     ]
     all_targets = set(target_names + top_firms)
 
@@ -343,7 +352,8 @@ def score_relevance(job: dict, config: dict) -> float:
     # 4. Domain & Comp Fit (Max 15 pts)
     domain_keywords = [
         "banking", "fintech", "payments", "finops", "financial services",
-        "consulting", "wealth", "capital markets", "credit card", "cards",
+        "consulting", "consultant", "consultancy", "advisory", "strategy",
+        "wealth", "capital markets", "credit card", "cards",
         "fraud", "risk", "investment", "treasury", "compliance", "bfsi"
     ]
     if any(k in combined for k in domain_keywords):

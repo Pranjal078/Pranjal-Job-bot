@@ -176,3 +176,33 @@ class TestCompanyCareersDispatcher:
         }
         jobs = fetch(config)
         assert jobs == []
+
+    def test_consulting_targets_dispatched(self):
+        mock_pwc = MagicMock(return_value=[{"title": "PwC Consultant", "company": "PwC", "url": "https://example.com/pwc", "source": "PwC Careers"}])
+        mock_ow = MagicMock(return_value=[{"title": "Oliver Wyman Consultant", "company": "Oliver Wyman", "url": "https://example.com/ow", "source": "Oliver Wyman Careers"}])
+        mock_bah = MagicMock(return_value=[{"title": "BAH Consultant", "company": "Booz Allen Hamilton", "url": "https://example.com/bah", "source": "Booz Allen Hamilton Careers"}])
+        mock_rb = MagicMock(return_value=[{"title": "Roland Berger Consultant", "company": "Roland Berger", "url": "https://example.com/rb", "source": "Roland Berger Careers"}])
+        mock_kearney = MagicMock(return_value=[{"title": "Kearney Consultant", "company": "Kearney", "url": "https://example.com/kearney", "source": "Kearney Careers"}])
+
+        mock_dict = {
+            "pwc": mock_pwc,
+            "oliver_wyman": mock_ow,
+            "booz_allen": mock_bah,
+            "roland_berger": mock_rb,
+            "kearney": mock_kearney,
+        }
+
+        config = {
+            "company_targets": [
+                {"name": "PwC", "type": "pwc", "enabled": True},
+                {"name": "Oliver Wyman", "type": "oliver_wyman", "enabled": True},
+                {"name": "Booz Allen Hamilton", "type": "booz_allen", "enabled": True},
+                {"name": "Roland Berger", "type": "roland_berger", "enabled": True},
+                {"name": "Kearney", "type": "kearney", "enabled": True},
+            ]
+        }
+        with patch.dict("fetch.company_careers._FETCHERS", mock_dict):
+            jobs = fetch(config)
+            assert len(jobs) == 5
+            companies = {j["company"] for j in jobs}
+            assert companies == {"PwC", "Oliver Wyman", "Booz Allen Hamilton", "Roland Berger", "Kearney"}
