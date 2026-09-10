@@ -75,6 +75,7 @@ def _format_job_html(job: dict) -> str:
     return (
         f'• {highlight_badge}{visa_badge}<b><a href="{url}">{title}</a></b> @ {company}\n'
         f'  📍 {location}  {flagged}💰 {comp_str}  📅 {posted}\n'
+        + (f'  🤖 {_escape_html(job["ai_reason"])}\n' if job.get("ai_reason") else "")
     )
 
 
@@ -92,7 +93,8 @@ def _format_job_plain(job: dict) -> str:
     return (
         f"• {highlight_badge}{title} @ {company}{visa_badge}\n"
         f"  📍 {location}  💰 {comp}{flagged}  📅 {posted}\n"
-        f"  {url}\n"
+        + (f"  🤖 {job['ai_reason']}\n" if job.get("ai_reason") else "")
+        + f"  {url}\n"
     )
 
 
@@ -397,8 +399,11 @@ def _print_dry_run(jobs: list[dict]):
                 visa = " ✈️ [VISA/RELOCATION]" if job.get("visa_flagged") else ""
                 score = job.get("relevance_score")
                 score_str = f" [Score: {score:.0f}]" if score is not None else ""
+                ai_reason = job.get("ai_reason", "")
                 posted = job.get("posted_date", "")[:10]
                 print(f"  •{star}{visa} {title} @ {company}{score_str}")
+                if ai_reason:
+                    print(f"    🤖 {ai_reason}")
                 print(f"    📍 {location}  💰 {comp}{flagged}  📅 {posted}")
                 print(f"    🔗 {url}")
 

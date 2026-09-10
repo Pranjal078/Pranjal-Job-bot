@@ -249,6 +249,16 @@ notification:
     from_addr: ""               # e.g. yourname@gmail.com
     to_addr: ""                 # where to send the digest
 
+# --------------- AI SCORING (Gemini) ---------------
+ai_scoring:
+  enabled: true
+  model: gemini-2.5-flash           # or gemini-2.5-pro for higher quality
+  max_llm_calls_per_run: 30         # Cost/quota cap per pipeline run
+  timeout_seconds: 10               # Per-call timeout
+  score_blend:
+    rule_weight: 0.4                 # Weight for existing rule-based score
+    ai_weight: 0.6                   # Weight for Gemini AI score
+
 # --------------- SCHEDULING ---------------
 schedule:
   # GitHub Actions cron expression (UTC)

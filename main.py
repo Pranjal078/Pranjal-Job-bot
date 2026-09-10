@@ -126,6 +126,11 @@ def run(config: dict, dry_run: bool = False, only_source: str | None = None, lim
         new_jobs = apply_filters(raw_jobs, config, seen_hashes, check_live_urls=check_live)
         logger.info("New jobs after filtering: %d", len(new_jobs))
 
+        # ── 2b. AI Scoring (Gemini) ─────────────────────────────────────
+        logger.info("=== STEP 2b: AI relevance scoring ===")
+        from score import score_jobs
+        score_jobs(new_jobs, config)
+
         if limit and len(new_jobs) > limit:
             logger.info("Limiting notifications to top %d jobs (out of %d)", limit, len(new_jobs))
             jobs_to_notify = new_jobs[:limit]

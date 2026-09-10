@@ -10,10 +10,10 @@ A daily-run bot that pulls fresh job listings from public APIs and feeds, dedupl
 
 Every day (configurable cron), the bot:
 1. **Fetches** listings from 24 target company career pages (PwC, Oliver Wyman, Booz Allen, Roland Berger, Kearney, JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs, Naukri), and LinkedIn alert emails.
-2. **Filters & Verifies** by title keywords (including Management/Strategy Consulting), location (India/Remote), experience (~3 YOE), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
-3. **Scores & Ranks** each listing against your profile, visually highlighting top matches with `⭐`.
+2. **Filters & Verifies** by title keywords (including Technical Consulting), location (India/Remote), experience (~3 YOE), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
+3. **AI Scores** each filtered listing using the Gemini API (gemini-2.5-flash) for profile relevance, blending LLM scores with rule-based scoring.
 4. **Deduplicates** using a local SQLite database — you only see each listing once.
-5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**.
+5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**, with AI-generated one-line reasons for each match.
 
 ---
 
@@ -22,8 +22,9 @@ Every day (configurable cron), the bot:
 ```
 Job_search_bot/
 ├── config.yaml              ← Edit this to change your criteria
-├── main.py                  ← Orchestrator (fetch → filter → store → notify)
+├── main.py                  ← Orchestrator (fetch → filter → AI score → store → notify)
 ├── filter.py                ← Keyword / location / exp / live URL / ranking logic
+├── score.py                 ← Gemini AI relevance scoring (profile-based LLM scoring)
 ├── store.py                 ← SQLite dedup store
 ├── notify.py                ← Telegram two-message split + email fallback
 ├── setup_gmail.py           ← One-time Gmail OAuth2 setup
@@ -41,6 +42,7 @@ Job_search_bot/
 │   └── gulf.py              ← Gulf/Middle East public feeds (disabled)
 ├── tests/
 │   ├── test_filter.py
+│   ├── test_score.py        ← Gemini AI scoring tests (mocked API)
 │   ├── test_ranking.py      ← Relevance scoring & profile ranking tests
 │   ├── test_two_message_split.py ← Telegram two-message split & badge tests
 │   ├── test_visa_and_live_filter.py ← Dead URL, generic redirect & closed text tests
@@ -159,6 +161,28 @@ SMTP_TO=yourname@gmail.com
 
 For Gmail App Passwords: [Google Account → Security → 2-Step Verification → App passwords](https://myaccount.google.com/apppasswords)
 
+### Gemini API Key (optional — for AI scoring)
+
+The bot can use Google's Gemini API to AI-score each filtered listing for profile relevance. Without this key, the bot still works fine using rule-based scoring only.
+
+1. Go to [Google AI Studio](https://aistudio.google.com/app/apikey)
+2. Click **Create API Key** → copy the key
+3. Add to `.env`:
+   ```
+   GEMINI_API_KEY=AIzaSy...your-key-here
+   ```
+4. For GitHub Actions, add `GEMINI_API_KEY` as a repository secret.
+
+**How it works:**
+- After keyword/experience/freshness filters, each surviving listing is scored by Gemini (model: `gemini-2.5-flash` by default).
+- The LLM receives your profile summary + the job's title/company/description and returns a 0-100 relevance score with a one-line reason.
+- Final score = 40% rule-based + 60% AI. Each Telegram listing shows a `🤖` AI reason line.
+- Cost control: capped at 30 API calls per run (configurable in `config.yaml`). Falls back gracefully to rule-based scoring if the API fails or key is missing.
+
+**Model options** (set in `config.yaml` under `ai_scoring.model`):
+- `gemini-2.5-flash` (default) — fast & free-tier friendly
+- `gemini-2.5-pro` — higher quality, uses paid quota faster
+
 ---
 
 ## GitHub Actions Setup (Free, No Server)
@@ -190,6 +214,7 @@ Go to your repo → **Settings** → **Secrets and variables** → **Actions** �
 | `SMTP_USER` | Your email (if using email fallback) |
 | `SMTP_PASSWORD` | Your App Password |
 | `SMTP_TO` | Destination email |
+| `GEMINI_API_KEY` | Google AI Studio API key (optional, for AI scoring) |
 
 **To get `GMAIL_TOKEN_JSON`:**
 ```bash

@@ -5,6 +5,9 @@ token.json
 
 # Database (regenerated each run; commit only if you want history)
 jobs.db
+jobs.db-journal
+jobs.db-wal
+jobs.db-shm
 
 # Python
 __pycache__/
