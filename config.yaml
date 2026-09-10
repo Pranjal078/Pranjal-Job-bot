@@ -94,22 +94,24 @@ company_targets:
     type: swiggy
     enabled: true
 
-  # Strategy, Management & Operations Consulting
+  # Technology Consulting Practices
   - name: PwC
     type: pwc
-    enabled: true
-  - name: Oliver Wyman
-    type: oliver_wyman
     enabled: true
   - name: Booz Allen Hamilton
     type: booz_allen
     enabled: true
+  # Note: Oliver Wyman, Roland Berger, and Kearney are pure management/strategy consulting firms.
+  # Disabled because user exclusively targets technical consulting roles.
+  - name: Oliver Wyman
+    type: oliver_wyman
+    enabled: false
   - name: Roland Berger
     type: roland_berger
-    enabled: true
+    enabled: false
   - name: Kearney
     type: kearney
-    enabled: true
+    enabled: false
 
 
 # --------------- FILTER CRITERIA ---------------
@@ -118,19 +120,25 @@ filters:
   check_live_urls: true
 
   # Job title must contain at least one of these keywords (case-insensitive)
+  # Strictly technical consulting and analytical roles (business consulting excluded)
   title_keywords:
     - Business Analyst
     - Product Analyst
     - Analytics Consultant
-    - Management Consultant
-    - Strategy Consultant
-    - Associate Consultant
-    - Senior Consultant
-    - Strategy & Operations
+    - Technical Consultant
+    - Technology Consultant
+    - Tech Consultant
+    - Solutions Consultant
+    - Technical Solutions Consultant
+    - Implementation Consultant
+    - Data Consultant
+    - BI Consultant
+    - Business Intelligence Consultant
+    - Data Analytics Consultant
+    - Cloud Consultant
+    - IT Consultant
     - FinOps Analyst
     - Data Analyst
-    - Analyst
-    - Consultant
 
   # Location filter — focused strictly on India locations and Remote
   locations:
@@ -161,25 +169,67 @@ filters:
   # Maximum age of listings in days — older listings are discarded
   max_age_days: 7
 
-  # Title exclusions — skip if title contains any of these (case-insensitive)
+  # Title exclusions — skip if title contains any of these (whole-word case-insensitive)
   exclude_title_keywords:
+    # Business, Management & Strategy Consulting Exclusions (User only seeks Technical Consulting)
+    - Business Consultant
+    - Management Consultant
+    - Strategy Consultant
+    - Strategy & Operations
+    - Strategy and Operations
+    - Strategic Consultant
+    - Operations Consultant
+    - Commercial Consultant
+    - Human Capital
+    - HR Consultant
+    - Tax Consultant
+    - Audit Consultant
+    - Legal Consultant
+    - Recruitment Consultant
+    - Healthcare Consultant
+    - Change Management
+    - Functional Consultant
+    - Economic Consultant
+    - Financial Advisory Consultant
+    # Seniority & Leadership Title Exclusions (Tailored for ~3 YOE)
+    - Lead
+    - Principal
+    - Staff
+    - Architect
+    - Solutions Architect
+    - Technical Architect
+    - Enterprise Architect
+    - Project Manager
+    - Product Manager
+    - Program Manager
+    - Delivery Manager
+    - Engagement Manager
+    - Practice Manager
+    - Consulting Manager
     - Senior Manager
+    - General Manager
     - Director
+    - Associate Director
+    - Managing Director
     - VP
     - Vice President
+    - AVP
+    - Partner
+    - Associate Partner
     - Head of
     - Chief
-    - Principal Manager
-    - Managing Director
     - C-Level
+    # Junior & Entry-Level Title Exclusions
     - Intern
     - Internship
+    - Junior
+    - Jr.
+    - Fresher
+    - Trainee
     - Graduate Program
     - Training Program
     - Early Career
     - Student
-    - Trainee
-    - Fresher
 
 # --------------- NOTIFICATION ---------------
 notification:

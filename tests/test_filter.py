@@ -8,7 +8,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import pytest
 from datetime import datetime, timezone, timedelta
-from filter import apply_filters, url_hash, _matches_keyword, _matches_location, _parse_comp_inr_lpa
+from filter import (
+    apply_filters,
+    url_hash,
+    _matches_keyword,
+    _matches_location,
+    _matches_excluded,
+    _parse_comp_inr_lpa,
+    _check_experience,
+    parse_job_date,
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -233,3 +242,129 @@ class TestApplyFilters:
         jobs = [make_job(title="Anything")]
         result = apply_filters(jobs, config_no_kw, seen_hashes=set())
         assert len(result) == 1
+
+    def test_filters_workday_30_plus_days_ago(self):
+        # Workday format "Posted 30+ Days Ago" must be rejected when max_age_days = 7
+        job = make_job(posted_date="Posted 30+ Days Ago")
+        result = apply_filters([job], SAMPLE_CONFIG, seen_hashes=set())
+        assert len(result) == 0
+
+    def test_passes_workday_posted_yesterday(self):
+        job = make_job(posted_date="Posted Yesterday")
+        result = apply_filters([job], SAMPLE_CONFIG, seen_hashes=set())
+        assert len(result) == 1
+
+    def test_filters_too_senior_experience_requirement(self):
+        # 5+ years, 6-10 years, minimum 5 years must be rejected for ~3 YOE
+        job = make_job(description="Requires minimum 6 years of experience in data platforms.")
+        result = apply_filters([job], SAMPLE_CONFIG, seen_hashes=set())
+        assert len(result) == 0
+
+    def test_filters_leadership_title_cues(self):
+        job_lead = make_job(title="Lead Data Analyst")
+        job_principal = make_job(title="Principal Business Analyst")
+        job_mgr = make_job(title="Project Manager - Analytics")
+        result = apply_filters([job_lead, job_principal, job_mgr], SAMPLE_CONFIG, seen_hashes=set())
+        assert len(result) == 0
+
+    def test_filters_entry_level_intern_cues(self):
+        job_intern = make_job(title="Data Analyst Intern")
+        job_fresher = make_job(description="Looking for freshers with 0-1 years exp.")
+        result = apply_filters([job_intern, job_fresher], SAMPLE_CONFIG, seen_hashes=set())
+        assert len(result) == 0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# parse_job_date unit tests
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestParseJobDate:
+    def test_relative_today(self):
+        now = datetime(2026, 9, 10, 12, 0, 0, tzinfo=timezone.utc)
+        dt = parse_job_date("Posted Today", now=now)
+        assert dt == now
+
+    def test_relative_yesterday(self):
+        now = datetime(2026, 9, 10, 12, 0, 0, tzinfo=timezone.utc)
+        dt = parse_job_date("Posted Yesterday", now=now)
+        assert dt == now - timedelta(days=1)
+
+    def test_relative_30_plus_days(self):
+        now = datetime(2026, 9, 10, 12, 0, 0, tzinfo=timezone.utc)
+        dt = parse_job_date("Posted 30+ Days Ago", now=now)
+        assert dt == now - timedelta(days=35)
+
+    def test_relative_days_ago(self):
+        now = datetime(2026, 9, 10, 12, 0, 0, tzinfo=timezone.utc)
+        dt = parse_job_date("Posted 4 Days Ago", now=now)
+        assert dt == now - timedelta(days=4)
+
+    def test_iso_string(self):
+        dt = parse_job_date("2026-09-08T10:00:00Z")
+        assert dt is not None
+        assert dt.year == 2026
+        assert dt.month == 9
+        assert dt.day == 8
+
+    def test_epoch_milliseconds(self):
+        # 1725880000000 ms
+        dt = parse_job_date(1725880000000)
+        assert dt is not None
+        assert dt.tzinfo == timezone.utc
+
+    def test_invalid_date(self):
+        assert parse_job_date("not-a-real-date-string") is None
+        assert parse_job_date(None) is None
+        assert parse_job_date("") is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# _check_experience unit tests
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestCheckExperience:
+    def test_accepts_sweet_spot(self):
+        assert _check_experience("Technical Consultant", "Requires 2-4 years experience in SQL and Python.")
+        assert _check_experience("Solutions Consultant", "3-5 years of industry experience.")
+        assert _check_experience("Business Analyst II", "3+ years of relevant experience.")
+
+    def test_rejects_overly_senior_years(self):
+        assert not _check_experience("Technical Consultant", "Requires 5+ years of experience.")
+        assert not _check_experience("Data Analyst", "Candidate must have 6 to 9 years of experience.")
+        assert not _check_experience("Solutions Consultant", "Minimum 6 years of experience required.")
+        assert not _check_experience("Analytics Consultant", "8+ years in management consulting.")
+
+    def test_rejects_senior_title_cues(self):
+        assert not _check_experience("Lead Technical Consultant", "General description.")
+        assert not _check_experience("Principal Consultant", "General description.")
+        assert not _check_experience("Solutions Architect", "General description.")
+        assert not _check_experience("Consulting Manager", "General description.")
+        assert not _check_experience("Director of Analytics", "General description.")
+        assert not _check_experience("VP of Product", "General description.")
+
+    def test_rejects_entry_level(self):
+        assert not _check_experience("Technical Consultant Intern", "Learn data pipelines.")
+        assert not _check_experience("Junior Data Analyst", "Entry level role.")
+        assert not _check_experience("Business Analyst", "0-1 years experience required.")
+        assert not _check_experience("Data Analyst", "Fresher candidates welcome.")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# _matches_excluded word boundary unit tests
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestMatchesExcludedWordBoundaries:
+    def test_matches_exact_discrete_keyword(self):
+        assert _matches_excluded("VP of Analytics", ["VP", "Director"])
+        assert _matches_excluded("Management Consultant", ["Management Consultant", "Business Consultant"])
+
+    def test_does_not_collide_on_substring(self):
+        # "vp" should NOT match "development"
+        assert not _matches_excluded("Development Analyst", ["VP"])
+        # "intern" should NOT match "internal"
+        assert not _matches_excluded("Internal Auditor", ["Intern"])
+        # "lead" should NOT match "pleadings"
+        assert not _matches_excluded("Pleadings Analyst", ["Lead"])
+        # "Business Consultant" should NOT match "Business Analyst"
+        assert not _matches_excluded("Business Analyst", ["Business Consultant"])
+

@@ -28,17 +28,85 @@ def url_hash(url: str) -> str:
     return hashlib.sha256(url.strip().lower().encode()).hexdigest()[:32]
 
 
-def _parse_posted_date(date_str: str) -> datetime | None:
-    """Parse an ISO 8601 or other date string into a timezone-aware datetime."""
-    if not date_str:
+def parse_job_date(date_val: str | int | float | None, now: datetime | None = None) -> datetime | None:
+    """
+    Parse a date value (ISO string, epoch timestamp, RFC 2822, or relative string)
+    into a timezone-aware UTC datetime.
+    Returns None if unparseable or empty.
+    """
+    if date_val is None:
         return None
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+
+    # 1. Numeric timestamp (seconds or milliseconds)
+    if isinstance(date_val, (int, float)):
+        ts = float(date_val)
+        if ts > 1e11:  # milliseconds
+            return datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+        return datetime.fromtimestamp(ts, tz=timezone.utc)
+
+    s = str(date_val).strip()
+    if not s:
+        return None
+
+    # Check if string is integer epoch
+    if s.isdigit():
+        ts = float(s)
+        if ts > 1e11:
+            return datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+        return datetime.fromtimestamp(ts, tz=timezone.utc)
+
+    s_lower = s.lower()
+
+    # 2. Relative date patterns (Workday, Indeed, job boards)
+    if any(term in s_lower for term in ("today", "just posted", "posted today", "0 days ago", "hours ago", "hour ago", "mins ago", "min ago", "minutes ago", "seconds ago")):
+        return now
+
+    if any(term in s_lower for term in ("yesterday", "posted yesterday", "1 day ago", "posted 1 day ago")):
+        return now - timedelta(days=1)
+
+    # 30+ days ago / 30+ days
+    if "30+" in s_lower and "day" in s_lower:
+        return now - timedelta(days=35)
+
+    # "posted X+ days ago"
+    m_plus_days = re.search(r"(?:posted\s+)?(\d+)\s*\+\s*days?", s_lower)
+    if m_plus_days:
+        return now - timedelta(days=int(m_plus_days.group(1)) + 5)
+
+    # "posted X days ago" / "X days ago"
+    m_days = re.search(r"(?:posted\s+)?(\d+)\s+days?(?:\s+ago)?", s_lower)
+    if m_days:
+        return now - timedelta(days=int(m_days.group(1)))
+
+    # "posted X weeks ago" / "X weeks ago"
+    m_weeks = re.search(r"(?:posted\s+)?(\d+)\s+weeks?(?:\s+ago)?", s_lower)
+    if m_weeks:
+        return now - timedelta(days=int(m_weeks.group(1)) * 7)
+
+    # "posted X months ago" / "X months ago" / "1 month ago"
+    m_months = re.search(r"(?:posted\s+)?(\d+)\s+months?(?:\s+ago)?", s_lower)
+    if m_months:
+        return now - timedelta(days=int(m_months.group(1)) * 30)
+
+    # 3. Standard date parser (ISO 8601, RFC 2822, etc.)
     try:
-        dt = dateparser.parse(date_str)
-        if dt and dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
+        dt = dateparser.parse(s)
+        if dt:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
     except Exception:
-        return None
+        pass
+
+    return None
+
+
+def _parse_posted_date(date_str: str) -> datetime | None:
+    """Parse an ISO 8601 or relative date string into a timezone-aware datetime."""
+    return parse_job_date(date_str)
 
 
 def _matches_keyword(title: str, keywords: list[str]) -> bool:
@@ -48,9 +116,21 @@ def _matches_keyword(title: str, keywords: list[str]) -> bool:
 
 
 def _matches_excluded(title: str, excluded: list[str]) -> bool:
-    """Return True if title contains any excluded keyword."""
+    """
+    Return True if title contains any excluded keyword as a discrete word or phrase.
+    Uses regex word boundaries to prevent substring collisions (e.g. 'vp' matching 'development').
+    """
+    if not excluded:
+        return False
     title_lower = title.lower()
-    return any(exc.lower() in title_lower for exc in excluded)
+    for exc in excluded:
+        exc_clean = exc.strip().lower()
+        if not exc_clean:
+            continue
+        pattern = r"\b" + re.escape(exc_clean) + r"\b"
+        if re.search(pattern, title_lower):
+            return True
+    return False
 
 
 def _matches_location(location: str, target_locations: list[str]) -> bool:
@@ -105,39 +185,70 @@ def _parse_comp_inr_lpa(comp_str: str | None) -> float | None:
 def _check_experience(title: str, text: str, target_years: int = 3) -> bool:
     """
     Check if role satisfies target experience requirement (~3 years experience).
-    Excludes 0-1 yr / intern / graduate trainee roles AND 8+ yr executive roles.
+    Filters out:
+      - Explicit senior experience: minimum >= 5 years (e.g. 5+ years, 6-10 years, minimum 5 years)
+      - Explicit junior/entry-level: 0-1 year, fresher, intern, trainee
+      - Senior leadership title cues: Lead, Principal, Architect, Manager, Director, VP, Partner, Staff
+      - Junior title cues: Intern, Fresher, Trainee, Junior, Jr.
     """
-    import re
     combined = f"{title} {text}".lower()
 
-    # Reject 0-1 year, entry-level, intern, or fresher explicit statements
+    # 1. Reject Junior / Entry-level in title or text
     reject_entry = [
-        r"\b0\s*-\s*1\s*(?:year|yr)",
-        r"\b0\s*to\s*1\s*(?:year|yr)",
-        r"\bno\s+experience\b",
+        r"\b0\s*-\s*1\s*(?:years?|yrs?)\b",
+        r"\b0\s*to\s*1\s*(?:years?|yrs?)\b",
+        r"\b0\s*-\s*2\s*(?:years?|yrs?)\b",
+        r"\bno\s+experience\s+(?:required|needed)\b",
         r"\bentry\s+level\b",
-        r"\b0\s*(?:year|yr)s?\s+exp",
         r"\bintern\b",
         r"\binternship\b",
         r"\bfresher\b",
-        r"\bstudent\b",
-        r"\bgraduate\s+program\b",
+        r"\bgraduate\s+(?:trainee|program)\b",
+        r"\bmanagement\s+trainee\b",
         r"\btraining\s+program\b",
+        r"\bcampus\s+hire\b",
+        r"\bstudent\b",
     ]
     for pat in reject_entry:
         if re.search(pat, combined):
             return False
 
-    # Reject 8+ years, 10+ years, 12+ years executive requirements (overly senior for 3 yrs exp)
-    reject_senior = [
-        r"\b(?:8|9|10|12|15)\s*\+\s*(?:year|yr)",
-        r"\b(?:8|9|10|12|15)\s*to\s*\d+\s*(?:year|yr)",
-        r"\b(?:8|9|10|12|15)\s*-\s*\d+\s*(?:year|yr)",
-        r"\bminimum\s+(?:8|9|10|12|15)\s+years\b",
-        r"\bat\s+least\s+(?:8|9|10|12|15)\s+years\b",
+    # 2. Reject Senior Experience Requirements (Minimum YOE >= 5 years)
+    reject_senior_patterns = [
+        # Explicit 5+, 6+, 7+, 8+, 10+, 12+, 15+ years
+        r"\b(?:5|6|7|8|9|10|11|12|15|20)\s*\+\s*(?:years?|yrs?)\b",
+        # Minimum / At least 5, 6, 7, 8, 10, 12, 15 years
+        r"\b(?:minimum|min|at least)\s+(?:of\s+)?(?:5|6|7|8|9|10|11|12|15)\s*(?:\+)?\s*(?:years?|yrs?)\b",
+        # Ranges where minimum >= 5 (e.g. "5-8 years", "6 to 9 years", "7 - 10 yrs")
+        r"\b(?:5|6|7|8|9|10)\s*(?:-|to)\s*\d+\s*(?:years?|yrs?)\b",
+        # Explicit mentions like "5+ years of experience", "6+ years of relevant experience"
+        r"\b(?:5|6|7|8|9|10)\s*\+\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)\b",
     ]
-    for pat in reject_senior:
+    for pat in reject_senior_patterns:
         if re.search(pat, combined):
+            return False
+
+    # 3. Reject Senior Leadership Title Cues
+    title_lower = title.lower()
+    reject_title_cues = [
+        r"\blead\b",
+        r"\bprincipal\b",
+        r"\barchitect\b",
+        r"\bmanager\b",
+        r"\bdirector\b",
+        r"\bvp\b",
+        r"\bvice president\b",
+        r"\bavp\b",
+        r"\bpartner\b",
+        r"\bhead of\b",
+        r"\bchief\b",
+        r"\bstaff\b",
+    ]
+    for pat in reject_title_cues:
+        if re.search(pat, title_lower):
+            # Allow "Assistant Manager" (common in Indian analytics for ~3-5 YOE)
+            if pat == r"\bmanager\b" and "assistant manager" in title_lower and not any(s in title_lower for s in ("senior assistant manager", "general manager")):
+                continue
             return False
 
     return True
@@ -289,18 +400,21 @@ def score_relevance(job: dict, config: dict) -> float:
         "product analyst",
         "analytics consultant",
         "finops analyst",
-        "management consultant",
-        "strategy consultant",
-        "senior consultant",
-        "associate consultant",
-        "strategy & operations",
-        "strategy and operations",
+        "technical consultant",
+        "technology consultant",
+        "tech consultant",
+        "solutions consultant",
+        "technical solutions consultant",
+        "implementation consultant",
+        "data consultant",
+        "bi consultant",
+        "business intelligence consultant",
     ]
     tier2_titles = [
         "data analyst",
         "operations analyst",
-        "strategy analyst",
-        "consultant",
+        "it consultant",
+        "cloud consultant",
         "decision analytics",
     ]
     if any(t in title for t in tier1_titles):
@@ -312,7 +426,7 @@ def score_relevance(job: dict, config: dict) -> float:
 
     # 2. Seniority & Experience Fit (~3 YOE target) (Max 25 pts)
     yoe_2_4 = re.search(r"\b(?:2|3|4)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
-    title_mid = re.search(r"\b(?:ii|2|associate|senior analyst|lead analyst|senior consultant|consultant ii)\b", title)
+    title_mid = re.search(r"\b(?:ii|2|associate|senior analyst|consultant ii)\b", title)
     yoe_senior = re.search(r"\b(?:5|6|7|8|9|10)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
     yoe_entry = re.search(r"\b(?:0|1)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
 
@@ -352,7 +466,8 @@ def score_relevance(job: dict, config: dict) -> float:
     # 4. Domain & Comp Fit (Max 15 pts)
     domain_keywords = [
         "banking", "fintech", "payments", "finops", "financial services",
-        "consulting", "consultant", "consultancy", "advisory", "strategy",
+        "technical consulting", "technology consulting", "solutions", "implementation",
+        "analytics", "data", "cloud", "bi", "sql", "python",
         "wealth", "capital markets", "credit card", "cards",
         "fraud", "risk", "investment", "treasury", "compliance", "bfsi"
     ]
@@ -450,7 +565,13 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
 
         # 5. Age filter
         posted_str = job.get("posted_date", "")
-        posted_dt = _parse_posted_date(posted_str)
+        posted_dt = parse_job_date(posted_str)
+        if posted_dt is None and desc:
+            # Check description for relative date strings like "posted 30+ days ago"
+            m_rel = re.search(r"(?:posted\s+)?(\d+\+?\s*(?:days?|weeks?|months?)\s+ago|yesterday|today)", desc, re.IGNORECASE)
+            if m_rel:
+                posted_dt = parse_job_date(m_rel.group(0))
+
         if posted_dt and posted_dt < cutoff:
             stats["too_old"] += 1
             continue
@@ -468,6 +589,20 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
             if not is_live:
                 stats["expired_url"] += 1
                 continue
+
+            # Secondary checks on live page body text
+            if body_text:
+                # Experience check on live page body
+                if not _check_experience(title, body_text, target_years=target_exp_years):
+                    stats["experience_miss"] += 1
+                    continue
+
+                # Age / Freshness check on live page body
+                if any(old_pat in body_text for old_pat in (
+                    "posted 30+ days ago", "30+ days ago", "posted 60+ days ago", "posted 90+ days ago"
+                )):
+                    stats["too_old"] += 1
+                    continue
 
         # 8. Annotations (comp flagging & visa sponsorship tagging)
         comp_str = job.get("comp_if_available")

@@ -26,6 +26,7 @@ import logging
 import requests
 from datetime import datetime, timezone
 from dateutil import parser as dateparser
+from filter import parse_job_date
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +39,11 @@ TIMEOUT = 30
 
 
 def _iso(date_str: str) -> str:
-    """Parse various date string formats into ISO 8601."""
+    """Parse various date string formats (including Workday relative strings) into ISO 8601."""
     if not date_str:
-        return datetime.now(timezone.utc).isoformat()
-    try:
-        return dateparser.parse(date_str).isoformat()
-    except Exception:
-        return datetime.now(timezone.utc).isoformat()
+        return ""
+    dt = parse_job_date(date_str)
+    return dt.isoformat() if dt else ""
 
 
 # ─────────────────────────────────────────────────────────────────────────────

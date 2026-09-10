@@ -79,29 +79,41 @@ class TestRelevanceScoring:
         # 10 (analyst) + 5 (junior) + 10 (company) = 25
         assert score <= 30.0
 
-    def test_consulting_role_top_score(self):
+    def test_technical_consulting_role_top_score(self):
         job = {
-            "title": "Senior Consultant - Strategy & Operations",
-            "company": "Oliver Wyman",
-            "description": "Looking for a consultant with 3 years experience in management consulting and financial services.",
-            "source": "Oliver Wyman Careers",
+            "title": "Technical Consultant II",
+            "company": "PwC",
+            "description": "Looking for a Technical Consultant with 3 years experience in cloud and analytics solutions.",
+            "source": "PwC Careers",
             "comp_flagged": True,
         }
         score = score_relevance(job, CONFIG)
-        # 35 (title) + 25 (senior consultant / 3 yrs) + 25 (Oliver Wyman) + 10 (consulting) + 5 (comp) = 100
+        # 35 (title) + 25 (consultant ii / 3 yrs) + 25 (PwC) + 10 (solutions/analytics) + 5 (comp) = 100
         assert score >= 95.0
 
-    def test_management_consultant_pwc_score(self):
+    def test_solutions_consultant_score(self):
         job = {
-            "title": "Management Consultant",
-            "company": "PwC",
-            "description": "3+ years experience driving strategic transformation.",
-            "source": "PwC Careers",
+            "title": "Solutions Consultant",
+            "company": "Booz Allen Hamilton",
+            "description": "2-4 years experience in technical consulting and implementation.",
+            "source": "Booz Allen Hamilton Careers",
             "comp_flagged": False,
         }
         score = score_relevance(job, CONFIG)
-        # 35 (title) + 25 (3 yrs) + 25 (PwC) + 10 (consulting) = 95
+        # 35 (title) + 25 (2-4 yrs) + 25 (Booz Allen) + 10 (technical consulting) = 95
         assert score >= 90.0
+
+    def test_business_consulting_not_tier1(self):
+        # Business consulting titles should NOT receive Tier 1 (+35) title score
+        job = {
+            "title": "Management Consultant",
+            "company": "Generic Firm",
+            "description": "Corporate strategy and transformation.",
+            "source": "Platform",
+            "comp_flagged": False,
+        }
+        score = score_relevance(job, CONFIG)
+        assert score < 60.0
 
 
 class TestRelevanceRankingInApplyFilters:
