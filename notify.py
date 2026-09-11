@@ -182,6 +182,7 @@ def _send_telegram(token: str, chat_id: str, messages: list[str]) -> bool:
             try:
                 resp = requests.post(url, json=payload, timeout=20)
                 resp.raise_for_status()
+                logger.info("Telegram message %d/%d successfully sent (HTTP %d).", i + 1, len(messages), resp.status_code)
                 msg_sent = True
                 break
             except Exception as e:
