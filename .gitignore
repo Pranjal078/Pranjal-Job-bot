@@ -42,3 +42,8 @@ htmlcov/
 # Logs
 *.log
 logs/
+
+# Browser downloads / HTML dumps
+*.html
+*_files/
+

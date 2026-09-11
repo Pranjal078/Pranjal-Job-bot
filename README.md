@@ -174,13 +174,13 @@ The bot can use Google's Gemini API to AI-score each filtered listing for profil
 4. For GitHub Actions, add `GEMINI_API_KEY` as a repository secret.
 
 **How it works:**
-- After keyword/experience/freshness filters, each surviving listing is scored by Gemini (model: `gemini-2.5-flash` by default).
+- After keyword/experience/freshness filters, each surviving listing is scored by Gemini (model: `gemini-3.6-flash` by default).
 - The LLM receives your profile summary + the job's title/company/description and returns a 0-100 relevance score with a one-line reason.
 - Final score = 40% rule-based + 60% AI. Each Telegram listing shows a `🤖` AI reason line.
 - Cost control: capped at 30 API calls per run (configurable in `config.yaml`). Falls back gracefully to rule-based scoring if the API fails or key is missing.
 
 **Model options** (set in `config.yaml` under `ai_scoring.model`):
-- `gemini-2.5-flash` (default) — fast & free-tier friendly
+- `gemini-3.6-flash` (default) — fast & free-tier friendly
 - `gemini-2.5-pro` — higher quality, uses paid quota faster
 
 ---

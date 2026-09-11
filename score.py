@@ -218,7 +218,7 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
         return
 
     # Configure API
-    model_name = ai_config.get("model", "gemini-2.5-flash")
+    model_name = ai_config.get("model", "gemini-3.6-flash")
     max_calls = ai_config.get("max_llm_calls_per_run", 30)
     timeout = ai_config.get("timeout_seconds", 10)
     blend_config = ai_config.get("score_blend", {})

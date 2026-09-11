@@ -252,7 +252,7 @@ notification:
 # --------------- AI SCORING (Gemini) ---------------
 ai_scoring:
   enabled: true
-  model: gemini-2.5-flash           # or gemini-2.5-pro for higher quality
+  model: gemini-3.6-flash           # active Gemini Flash model in Google AI Studio
   max_llm_calls_per_run: 30         # Cost/quota cap per pipeline run
   timeout_seconds: 10               # Per-call timeout
   score_blend:
