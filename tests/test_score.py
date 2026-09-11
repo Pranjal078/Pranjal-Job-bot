@@ -182,36 +182,32 @@ class TestCallGemini:
 
 class TestScoreJobs:
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key-123"})
-    @patch("score.genai", create=True)
     @patch("score.time")
-    def test_happy_path(self, mock_time, mock_genai_module):
+    def test_happy_path(self, mock_time):
         """Verify jobs get AI scores, blended scores, and re-sorted."""
-        # Setup: import and patch genai inside score module
         import score
         mock_genai = MagicMock()
         mock_model = MagicMock()
         mock_model.generate_content.return_value = _mock_gemini_response(90, "Excellent fit")
         mock_genai.GenerativeModel.return_value = mock_model
 
-        with patch.object(score, "genai", mock_genai, create=True), \
-             patch("score.genai", mock_genai, create=True):
-            # We need to patch at the import level inside score_jobs
-            with patch.dict("sys.modules", {"google.generativeai": mock_genai}):
-                jobs = [_make_job(score=70.0), _make_job(title="Data Analyst", score=50.0)]
-                config = _make_config()
+        with patch.object(score, "genai", mock_genai), \
+             patch.object(score, "_GENAI_AVAILABLE", True):
+            jobs = [_make_job(score=70.0), _make_job(title="Data Analyst", score=50.0)]
+            config = _make_config()
 
-                score_jobs(jobs, config)
+            score_jobs(jobs, config)
 
-                # Both jobs should have AI annotations
-                for job in jobs:
-                    assert "ai_score" in job
-                    assert job["ai_score"] == 90
-                    assert job["ai_reason"] == "Excellent fit"
-                    assert job["ai_flags"] == []
+            # Both jobs should have AI annotations
+            for job in jobs:
+                assert "ai_score" in job
+                assert job["ai_score"] == 90
+                assert job["ai_reason"] == "Excellent fit"
+                assert job["ai_flags"] == []
 
-                    # Blended: 0.4 * rule + 0.6 * 90
-                    # Job1: 0.4*70 + 0.6*90 = 28 + 54 = 82
-                    # Job2: 0.4*50 + 0.6*90 = 20 + 54 = 74
+                # Blended: 0.4 * rule + 0.6 * 90
+                # Job1: 0.4*70 + 0.6*90 = 28 + 54 = 82
+                # Job2: 0.4*50 + 0.6*90 = 20 + 54 = 74
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key-123"})
     @patch("score.time")
@@ -223,7 +219,8 @@ class TestScoreJobs:
         mock_model.generate_content.return_value = _mock_gemini_response(80, "Good fit")
         mock_genai.GenerativeModel.return_value = mock_model
 
-        with patch.dict("sys.modules", {"google.generativeai": mock_genai}):
+        with patch.object(score, "genai", mock_genai), \
+             patch.object(score, "_GENAI_AVAILABLE", True):
             jobs = [_make_job(title=f"Analyst {i}", score=50.0) for i in range(35)]
             config = _make_config(max_calls=5)
 
@@ -243,7 +240,8 @@ class TestScoreJobs:
         mock_model.generate_content.side_effect = Exception("API down")
         mock_genai.GenerativeModel.return_value = mock_model
 
-        with patch.dict("sys.modules", {"google.generativeai": mock_genai}):
+        with patch.object(score, "genai", mock_genai), \
+             patch.object(score, "_GENAI_AVAILABLE", True):
             jobs = [_make_job(score=75.0)]
             config = _make_config()
 
@@ -265,7 +263,8 @@ class TestScoreJobs:
         mock_model.generate_content.return_value = resp
         mock_genai.GenerativeModel.return_value = mock_model
 
-        with patch.dict("sys.modules", {"google.generativeai": mock_genai}):
+        with patch.object(score, "genai", mock_genai), \
+             patch.object(score, "_GENAI_AVAILABLE", True):
             jobs = [_make_job(score=65.0)]
             config = _make_config()
 

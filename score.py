@@ -19,6 +19,16 @@ from typing import Any
 
 logger = logging.getLogger("score")
 
+# Import Gemini SDK at module level so it loads once (avoids iCloud FS timeouts
+# when importing deep dependency trees mid-pipeline).
+try:
+    import google.generativeai as genai
+    _GENAI_AVAILABLE = True
+except (ImportError, OSError, TimeoutError) as _import_err:
+    genai = None  # type: ignore[assignment]
+    _GENAI_AVAILABLE = False
+    logger.debug("google-generativeai not available: %s", _import_err)
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Profile summary (baked-in context for the LLM prompt)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -210,13 +220,21 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
         logger.info("No jobs to score")
         return
 
-    # Import here to avoid import errors when API key isn't needed
-    try:
-        import google.generativeai as genai
-    except ImportError:
-        logger.warning("google-generativeai not installed — skipping AI scoring")
+    # Check module-level import
+    if not _GENAI_AVAILABLE:
+        logger.warning("google-generativeai not available — skipping AI scoring")
         return
 
+    try:
+        _score_jobs_impl(jobs, config, ai_config, api_key)
+    except (OSError, TimeoutError) as e:
+        logger.warning("AI scoring aborted due to OS/filesystem error: %s — keeping rule-based scores", e)
+    except Exception as e:
+        logger.warning("AI scoring aborted due to unexpected error: %s — keeping rule-based scores", e)
+
+
+def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: str) -> None:
+    """Inner implementation of score_jobs, separated so the caller can catch OS-level errors."""
     # Configure API
     model_name = ai_config.get("model", "gemini-3.6-flash")
     max_calls = ai_config.get("max_llm_calls_per_run", 30)
@@ -230,18 +248,13 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
         model_name, max_calls, rule_weight * 100, ai_weight * 100,
     )
 
-    try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(model_name)
-    except Exception as e:
-        logger.warning("Failed to initialize Gemini model: %s — skipping AI scoring", e)
-        return
+    genai.configure(api_key=api_key)
+    model = genai.GenerativeModel(model_name)
 
     # Score jobs (up to max_calls)
     scored_count = 0
     total_prompt_tokens = 0
     total_completion_tokens = 0
-    api_failed = False  # If True, stop making further API calls
 
     for job in jobs:
         if scored_count >= max_calls:
@@ -249,14 +262,10 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
                         max_calls, len(jobs) - scored_count)
             break
 
-        if api_failed:
-            break
-
         prompt = _build_prompt(job)
         result = _call_gemini(model, prompt, timeout=timeout)
 
         if result is None:
-            # Track consecutive failures to detect persistent issues
             logger.debug("AI scoring failed for '%s' @ %s — keeping rule-based score",
                          job.get("title", "?"), job.get("company", "?"))
             continue
@@ -292,3 +301,4 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
         total_prompt_tokens, total_completion_tokens,
         total_prompt_tokens + total_completion_tokens,
     )
+
