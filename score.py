@@ -236,9 +236,9 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
 def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: str) -> None:
     """Inner implementation of score_jobs, separated so the caller can catch OS-level errors."""
     # Configure API
-    model_name = ai_config.get("model", "gemini-3.6-flash")
+    model_name = ai_config.get("model", "gemini-3.5-flash")
     max_calls = ai_config.get("max_llm_calls_per_run", 30)
-    timeout = ai_config.get("timeout_seconds", 10)
+    timeout = ai_config.get("timeout_seconds", 25)
     blend_config = ai_config.get("score_blend", {})
     rule_weight = blend_config.get("rule_weight", 0.4)
     ai_weight = blend_config.get("ai_weight", 0.6)
@@ -290,7 +290,7 @@ def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: s
 
         # Brief pause between calls to be respectful of rate limits
         if scored_count < max_calls and scored_count < len(jobs):
-            time.sleep(0.3)
+            time.sleep(1.0)
 
     # Re-sort all jobs by final relevance score (descending)
     jobs.sort(key=lambda j: j.get("relevance_score", 0.0), reverse=True)
