@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import smtplib
+import time
 from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -164,23 +165,31 @@ def _build_messages(jobs: list[dict], max_per_msg: int = 10) -> list[str]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _send_telegram(token: str, chat_id: str, messages: list[str]) -> bool:
-    """Send paginated messages via Telegram Bot HTTP API."""
+    """Send paginated messages via Telegram Bot HTTP API with retries."""
     import requests
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     success = True
     for i, msg in enumerate(messages):
         logger.debug("Sending Telegram message %d/%d...", i + 1, len(messages))
-        try:
-            payload = {
-                "chat_id": chat_id,
-                "text": msg,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
-            }
-            resp = requests.post(url, json=payload, timeout=15)
-            resp.raise_for_status()
-        except Exception as e:
-            logger.error("Telegram send failed: %s", e)
+        msg_sent = False
+        payload = {
+            "chat_id": chat_id,
+            "text": msg,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        for attempt in range(1, 4):
+            try:
+                resp = requests.post(url, json=payload, timeout=20)
+                resp.raise_for_status()
+                msg_sent = True
+                break
+            except Exception as e:
+                logger.warning("Telegram send attempt %d/3 failed: %s", attempt, e)
+                if attempt < 3:
+                    time.sleep(2.0 * attempt)
+        if not msg_sent:
+            logger.error("Telegram send failed after 3 attempts for message %d/%d", i + 1, len(messages))
             success = False
     return success
 
