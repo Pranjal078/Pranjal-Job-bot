@@ -78,11 +78,15 @@ def setup_gmail_auth(
             return
         if creds and creds.expired and creds.refresh_token:
             print("🔄 Token expired — refreshing...")
-            creds.refresh(Request())
-            with open(token_path, "w") as f:
-                f.write(creds.to_json())
-            print(f"✅ Token refreshed and saved to '{token_path}'.")
-            return
+            try:
+                creds.refresh(Request())
+                with open(token_path, "w") as f:
+                    f.write(creds.to_json())
+                print(f"✅ Token refreshed and saved to '{token_path}'.")
+                return
+            except Exception as e:
+                # Testing-mode refresh tokens die after 7 days: sign in again instead of crashing.
+                print(f"⚠️  Refresh failed ({e}) — signing in again...")
 
     # Need fresh auth
     if not Path(credentials_path).exists():

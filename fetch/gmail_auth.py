@@ -102,8 +102,8 @@ def load_credentials():
                 "⚠️ <b>Gmail OAuth Token Expiring Soon</b>\n\n"
                 f"Your Gmail OAuth credentials were authenticated <b>{token_age.days} days ago</b>.\n"
                 f"In Google Cloud 'Testing' mode, refresh tokens expire after 7 days (~<b>{days_left} day(s) left</b>).\n\n"
-                "👉 Re-run <code>python setup_gmail.py</code> on your machine and "
-                "update the <code>GMAIL_TOKEN_JSON</code> GitHub secret."
+                "👉 Run <code>python bootstrap.py --token-only</code> on your machine "
+                "(signs in again and updates the <code>GMAIL_TOKEN_JSON</code> secret)."
             )
     except Exception as age_err:
         logger.debug("Could not verify token file age: %s", age_err)
@@ -123,8 +123,8 @@ def load_credentials():
                 "Google Cloud 'Testing' mode refresh tokens expire after 7 days.\n"
                 "Gmail-based sources (LinkedIn, Naukri, application log) are <b>disabled</b> "
                 "until you re-authenticate.\n\n"
-                "👉 Run <code>python setup_gmail.py</code> on your machine and "
-                "update the <code>GMAIL_TOKEN_JSON</code> GitHub secret."
+                "👉 Run <code>python bootstrap.py --token-only</code> on your machine "
+                "(signs in again and updates the <code>GMAIL_TOKEN_JSON</code> secret)."
             )
             raise RuntimeError("Gmail OAuth refresh token expired (Testing mode 7-day limit).")
 

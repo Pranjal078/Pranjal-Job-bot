@@ -63,6 +63,24 @@ Job_search_bot/
 
 ---
 
+## One-Command Setup (recommended)
+
+After `pip install -r requirements.txt`, with `credentials.json` in the folder and the GitHub CLI logged in (`gh auth login`):
+
+```bash
+python bootstrap.py --resume-a path/to/ai_resume.pdf --resume-b path/to/finops_resume.pdf
+```
+
+It enables the Gmail and Sheets APIs (if `gcloud` is installed), signs you in to Google once, creates a **Job Pipeline** sheet, saves the GitHub secrets (`GMAIL_TOKEN_JSON`, `GMAIL_CREDENTIALS_JSON`, `JOB_PIPELINE_SHEET_ID`, `RESUME_LANE_A`, `RESUME_LANE_B`), and runs a local dry run. Resume text is kept in secrets, not in this public repo. Add `--enable-schedule` to switch the daily workflow back on.
+
+When Telegram warns that the Gmail token is expiring (every 7 days while your OAuth app is in Testing mode), run:
+
+```bash
+python bootstrap.py --token-only
+```
+
+---
+
 ## Quick Start (Local)
 
 ### 1. Clone and install

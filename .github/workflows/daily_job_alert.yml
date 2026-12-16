@@ -78,6 +78,8 @@ jobs:
           SMTP_TO: ${{ secrets.SMTP_TO }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           JOB_PIPELINE_SHEET_ID: ${{ secrets.JOB_PIPELINE_SHEET_ID }}
+          RESUME_LANE_A: ${{ secrets.RESUME_LANE_A }}
+          RESUME_LANE_B: ${{ secrets.RESUME_LANE_B }}
           GMAIL_TOKEN_PATH: token.json
           GMAIL_CREDENTIALS_PATH: credentials.json
         run: |

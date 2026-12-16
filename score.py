@@ -105,13 +105,26 @@ DEFAULT_LANES: dict[str, dict] = {
 }
 
 
+RESUME_ENV = {"A": "RESUME_LANE_A", "B": "RESUME_LANE_B"}
+MAX_RESUME_CHARS = 4000
+
+
 def get_lanes(config: dict) -> dict[str, dict]:
-    """Return the resume lanes from config (falling back to the defaults per field)."""
+    """
+    Return the resume lanes from config (falling back to the defaults per field).
+
+    The full resume text for each lane can be supplied through the RESUME_LANE_A /
+    RESUME_LANE_B environment variables (GitHub secrets), which keeps it out of
+    the public repo. When set, it replaces that lane's `summary`.
+    """
     configured = config.get("resume_lanes") or {}
     lanes = {}
     for key in ("A", "B"):
         merged = dict(DEFAULT_LANES[key])
         merged.update({k: v for k, v in (configured.get(key) or {}).items() if v})
+        resume = os.environ.get(RESUME_ENV[key], "").strip()
+        if resume:
+            merged["summary"] = resume[:MAX_RESUME_CHARS]
         lanes[key] = merged
     return lanes
 
@@ -201,8 +214,11 @@ def _build_prompt(job: dict, lanes: dict[str, dict] | None = None) -> str:
     return f"""{PROFILE_SUMMARY}
 
 The candidate applies with one of two resumes:
-- Lane A ({lanes["A"]["name"]}): {lanes["A"]["summary"]}
-- Lane B ({lanes["B"]["name"]}): {lanes["B"]["summary"]}
+### Lane A ({lanes["A"]["name"]}) resume:
+{lanes["A"]["summary"]}
+
+### Lane B ({lanes["B"]["name"]}) resume:
+{lanes["B"]["summary"]}
 
 ---
 
