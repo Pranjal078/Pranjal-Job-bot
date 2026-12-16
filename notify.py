@@ -45,7 +45,7 @@ def _escape_html(text: str) -> str:
 
 
 def lane_label(job: dict) -> str:
-    """'Lane A · AI for FinOps / AI consulting (A 82 / B 40)', or '' if untagged."""
+    """'Lane A · AI consulting and FinOps (A 82 / B 40)', or '' if untagged."""
     lane = job.get("lane")
     if not lane:
         return ""

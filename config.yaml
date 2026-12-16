@@ -263,26 +263,32 @@ notification:
 # that fits better. Replace each `summary` with the highlights of that resume.
 resume_lanes:
   A:
-    name: AI for FinOps / AI consulting
+    name: AI consulting and FinOps
     summary: >-
       Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst,
-      AI Business Analyst, and AI consulting work applied to cloud cost (FinOps)
-      and finance. Relevant background: technology consulting at Deloitte India
-      (digital transformation, process automation, IT strategy), Cloud FinOps
-      on AWS and GCP, SQL, Python, Power BI, Tableau, stakeholder management.
+      AI Business Analyst, FinOps Analyst, cloud cost analyst and Cloud
+      Consultant roles, including AI applied to cloud cost and finance.
+      Relevant background: technology consulting at Deloitte India (digital
+      transformation, process automation, IT strategy), Cloud FinOps on AWS
+      and GCP, SQL, Python, Power BI, Tableau, stakeholder management.
     keywords: [ai, genai, gen ai, generative ai, llm, machine learning, ml, artificial intelligence,
-               agentic, copilot, prompt, nlp, ai solutions, ai consultant, data science, automation]
-  B:
-    name: FinOps and cloud cost analyst
-    summary: >-
-      Target roles: FinOps Analyst, cloud cost analyst, Cloud Consultant,
-      cloud cost optimization and cloud financial management roles. Relevant
-      background: Cloud FinOps (AWS and GCP cost optimization) at Deloitte
-      India, cloud migration, data analytics and BI (SQL, Python, Power BI,
-      Tableau), banking and FMCG clients.
-    keywords: [finops, cloud cost, cost optimization, cost optimisation, cloud financial, billing,
+               agentic, copilot, prompt, nlp, ai solutions, ai consultant, data science, automation,
+               finops, cloud cost, cost optimization, cost optimisation, cloud financial, billing,
                chargeback, showback, savings plan, reserved instance, aws, gcp, azure, cloud economics,
-               cost analyst, cloud consultant, cloud spend, unit economics, forecasting]
+               cost analyst, cloud consultant, cloud spend, unit economics, consulting, consultant,
+               strategy, transformation]
+  B:
+    name: Data / Business Analyst
+    summary: >-
+      Target roles: Data Analyst, Business Analyst, BI / Business
+      Intelligence Analyst, Product Analyst and analytics roles. Relevant
+      background: data analytics and BI at Deloitte India (SQL, Python,
+      Power BI, Tableau, Excel), requirements and stakeholder management,
+      banking and FMCG clients.
+    keywords: [data analyst, business analyst, analytics, bi analyst, sql, power bi, tableau, excel,
+               dashboard, dashboards, reporting, bi, business intelligence, product analyst,
+               insights, kpi, kpis, mis, data visualization, data visualisation, brd, frd, uat,
+               requirements, stakeholder]
 
 # --------------- AI SCORING (Gemini) ---------------
 ai_scoring:

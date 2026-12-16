@@ -1,9 +1,10 @@
 """
-tests/test_lanes.py — Two resume lanes (A: AI for FinOps / AI consulting,
-B: FinOps and cloud cost analyst): rule-based tagging, Gemini two-lane
+tests/test_lanes.py — Two resume lanes (A: AI consulting and FinOps,
+B: Data / Business Analyst): rule-based tagging, Gemini two-lane
 scoring (mocked), and the lane tag in notifications.
 """
 
+import pytest
 import json
 import os
 from unittest.mock import MagicMock, patch
@@ -44,8 +45,8 @@ def _gemini_resp(a, b, reason="fits"):
 class TestLaneConfig:
     def test_config_defines_both_lanes(self):
         lanes = get_lanes(_config())
-        assert lanes["A"]["name"] == "AI for FinOps / AI consulting"
-        assert lanes["B"]["name"] == "FinOps and cloud cost analyst"
+        assert lanes["A"]["name"] == "AI consulting and FinOps"
+        assert lanes["B"]["name"] == "Data / Business Analyst"
         assert lanes["A"]["summary"] and lanes["B"]["summary"]
 
     def test_defaults_when_config_missing(self):
@@ -62,10 +63,20 @@ class TestRuleLanes:
         jobs = [_job("GenAI Consultant", "Build LLM solutions for clients")]
         assign_rule_lanes(jobs, _config())
         assert jobs[0]["lane"] == "A"
-        assert jobs[0]["lane_name"] == "AI for FinOps / AI consulting"
+        assert jobs[0]["lane_name"] == "AI consulting and FinOps"
 
-    def test_finops_title_goes_to_lane_b(self):
+    def test_finops_title_goes_to_lane_a(self):
         jobs = [_job("FinOps Analyst", "AWS and GCP cloud cost optimization, showback")]
+        assign_rule_lanes(jobs, _config())
+        assert jobs[0]["lane"] == "A"
+
+    @pytest.mark.parametrize("title,desc", [
+        ("Business Analyst", "requirements gathering, BRD and UAT"),
+        ("Data Analyst", "SQL, Power BI dashboards"),
+        ("Senior Business Analyst - Credit Risk", "analytics and reporting"),
+    ])
+    def test_data_and_business_analyst_go_to_lane_b(self, title, desc):
+        jobs = [_job(title, desc)]
         assign_rule_lanes(jobs, _config())
         assert jobs[0]["lane"] == "B"
 
@@ -79,7 +90,7 @@ class TestRuleLanes:
         assert hits["A"] == 0
 
     def test_no_signal_leaves_lane_empty(self):
-        jobs = [_job("Business Analyst", "requirements gathering")]
+        jobs = [_job("Operations Coordinator", "general office duties")]
         assign_rule_lanes(jobs, _config())
         assert jobs[0]["lane"] is None
         assert lane_label(jobs[0]) == ""
@@ -87,15 +98,15 @@ class TestRuleLanes:
     def test_applied_even_when_ai_disabled(self):
         jobs = [_job("FinOps Analyst")]
         score_jobs(jobs, _config(enabled=False))
-        assert jobs[0]["lane"] == "B"
+        assert jobs[0]["lane"] == "A"
         assert "ai_score" not in jobs[0]
 
 
 class TestGeminiTwoLane:
     def test_prompt_contains_both_lanes(self):
         prompt = _build_prompt(_job("AI Consultant"), get_lanes(_config()))
-        assert "Lane A (AI for FinOps / AI consulting)" in prompt
-        assert "Lane B (FinOps and cloud cost analyst)" in prompt
+        assert "Lane A (AI consulting and FinOps)" in prompt
+        assert "Lane B (Data / Business Analyst)" in prompt
         assert "lane_a_score" in prompt and "lane_b_score" in prompt
 
     def test_schema_requires_lane_scores(self):
@@ -123,7 +134,7 @@ class TestGeminiTwoLane:
         assert job["ai_lane_scores"] == {"A": 35, "B": 88}
         assert job["ai_score"] == 88
         assert job["relevance_score"] == 0.4 * 50.0 + 0.6 * 88
-        assert lane_label(job) == "Lane B · FinOps and cloud cost analyst (A 35 / B 88)"
+        assert lane_label(job) == "Lane B · Data / Business Analyst (A 35 / B 88)"
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "k"})
     @patch("score.time")
@@ -143,9 +154,9 @@ class TestGeminiTwoLane:
 class TestNotifyLaneTag:
     def test_html_and_plain_show_lane(self):
         job = _job("FinOps Analyst")
-        job.update(lane="B", lane_name="FinOps and cloud cost analyst", ai_lane_scores={"A": 20, "B": 90})
+        job.update(lane="B", lane_name="Data / Business Analyst", ai_lane_scores={"A": 20, "B": 90})
         html = _format_job_html(job)
-        assert "🎯 Lane B · FinOps and cloud cost analyst (A 20 / B 90)" in html
+        assert "🎯 Lane B · Data / Business Analyst (A 20 / B 90)" in html
         assert "🎯 Lane B" in _format_job_plain(job)
 
     def test_untagged_job_has_no_lane_line(self):

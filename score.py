@@ -6,8 +6,8 @@ Only scores listings that already passed keyword/comp/experience/freshness filte
 
 Each job is scored against two resume profiles ("lanes", defined under
 `resume_lanes` in config.yaml):
-  Lane A — AI for FinOps / AI consulting
-  Lane B — FinOps and cloud cost analyst
+  Lane A — AI consulting and FinOps
+  Lane B — Data / Business Analyst
 and tagged with the lane that fits better:
   job["lane"]          "A" / "B" (None if no signal and no AI score)
   job["lane_name"]     human-readable lane name
@@ -78,28 +78,33 @@ Candidate Profile (shared background for both resume lanes):
 
 DEFAULT_LANES: dict[str, dict] = {
     "A": {
-        "name": "AI for FinOps / AI consulting",
+        "name": "AI consulting and FinOps",
         "summary": (
             "Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst, AI Business Analyst, "
-            "and AI consulting applied to cloud cost (FinOps) and finance."
+            "FinOps Analyst, cloud cost analyst and Cloud Consultant, including AI applied to cloud "
+            "cost and finance."
         ),
         "keywords": [
             "ai", "genai", "gen ai", "generative ai", "llm", "machine learning", "ml",
             "artificial intelligence", "agentic", "copilot", "prompt", "nlp", "ai solutions",
             "ai consultant", "data science", "automation",
-        ],
-    },
-    "B": {
-        "name": "FinOps and cloud cost analyst",
-        "summary": (
-            "Target roles: FinOps Analyst, cloud cost analyst, Cloud Consultant, cloud cost "
-            "optimization and cloud financial management."
-        ),
-        "keywords": [
             "finops", "cloud cost", "cost optimization", "cost optimisation", "cloud financial",
             "billing", "chargeback", "showback", "savings plan", "reserved instance", "aws", "gcp",
             "azure", "cloud economics", "cost analyst", "cloud consultant", "cloud spend",
-            "unit economics", "forecasting",
+            "unit economics", "consulting", "consultant", "strategy", "transformation",
+        ],
+    },
+    "B": {
+        "name": "Data / Business Analyst",
+        "summary": (
+            "Target roles: Data Analyst, Business Analyst, BI / Business Intelligence Analyst, "
+            "Product Analyst and analytics roles."
+        ),
+        "keywords": [
+            "data analyst", "business analyst", "analytics", "bi analyst", "sql", "power bi", "tableau",
+            "excel", "dashboard", "dashboards", "reporting", "bi", "business intelligence",
+            "product analyst", "insights", "kpi", "kpis", "mis", "data visualization",
+            "data visualisation", "brd", "frd", "uat", "requirements", "stakeholder",
         ],
     },
 }

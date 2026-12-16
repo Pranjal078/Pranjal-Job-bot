@@ -11,7 +11,7 @@ A daily-run bot that pulls fresh job listings from public APIs and feeds, dedupl
 Every day (configurable cron), the bot:
 1. **Fetches** listings from 25 target company career pages (HSBC via Eightfold, PwC, Booz Allen, JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs), and job-alert emails from LinkedIn and Naukri (job alerts + recruiter mails) read from Gmail.
 2. **Filters & Verifies** by title keywords (including Technical Consulting and AI Consultant / GenAI Consultant / AI Solutions Analyst / AI Business Analyst), location (Gurugram/Delhi NCR, Bengaluru, Remote India only), experience (2–5 years), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
-3. **AI Scores** each filtered listing against two resume profiles — **Lane A: AI for FinOps / AI consulting** and **Lane B: FinOps and cloud cost analyst** — using the Gemini API, blends that with rule-based scoring, and tags each job with the lane that fits better (a keyword-based lane tag is applied even without Gemini).
+3. **AI Scores** each filtered listing against two resume profiles — **Lane A: AI consulting and FinOps** and **Lane B: Data / Business Analyst** — using the Gemini API, blends that with rule-based scoring, and tags each job with the lane that fits better (a keyword-based lane tag is applied even without Gemini).
 4. **Deduplicates** using a local SQLite database — you only see each listing once.
 5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**, with the lane tag and an AI-generated one-line reason for each match.
 6. **Logs applications**: application confirmation emails ("Thank you for applying", "Your application was sent to …") are appended to your job pipeline Google Sheet (`JOB_PIPELINE_SHEET_ID`).
@@ -321,7 +321,7 @@ Matches from RemoteOK, WeWorkRemotely, LinkedIn and Naukri alert emails, **Indee
 
 ### Visual Badges & Ranking
 - **`⭐` (Top Match)**: Highlighted listing scored >= 60 on composite profile fit (2–5 YOE, target titles, target company pedigree, banking/fintech/consulting domain). Top-scoring jobs are ranked first in every message.
-- **`🎯 Lane A / Lane B`**: Which resume fits better — Lane A (AI for FinOps / AI consulting) or Lane B (FinOps and cloud cost analyst). With Gemini enabled, both lane scores are shown, e.g. `(A 35 / B 88)`. Edit the lane summaries under `resume_lanes` in `config.yaml`.
+- **`🎯 Lane A / Lane B`**: Which resume fits better — Lane A (AI consulting and FinOps) or Lane B (Data / Business Analyst). With Gemini enabled, both lane scores are shown, e.g. `(A 35 / B 88)`. Edit the lane summaries under `resume_lanes` in `config.yaml`.
 - **`✈️ [Visa/Relocation]`**: Mentions visa sponsorship or relocation assistance.
 - **`💰✅`**: Meets or exceeds the configured compensation floor (`comp_floor_lpa`).
 - **Dead URL Filter**: Every listing is verified live (rejects HTTP >= 400, generic landing page redirects, and closed job postings) before delivery.

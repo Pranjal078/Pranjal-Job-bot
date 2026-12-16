@@ -144,8 +144,8 @@ RESUME_SUFFIXES = (".pdf", ".docx", ".txt", ".md")
 ICLOUD_DRIVE = "~/Library/Mobile Documents/com~apple~CloudDocs"
 # Words in a file name that point to a lane, for --resume-dir.
 LANE_NAME_HINTS = {
-    "A": ("ai", "genai", "gen-ai", "llm", "consult", "consultant"),
-    "B": ("finops", "cloud", "cost", "da", "data", "analyst"),
+    "A": ("ai", "genai", "gen-ai", "llm", "consult", "consultant", "finops", "cloud"),
+    "B": ("da", "ba", "data", "business", "analyst", "analytics", "bi"),
 }
 
 
@@ -258,11 +258,11 @@ def local_dry_run(env: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="One-command setup for the job bot.")
-    ap.add_argument("--resume-a", help="Lane A resume (AI for FinOps / AI consulting): .pdf/.docx/.txt/.md")
-    ap.add_argument("--resume-b", help="Lane B resume (FinOps and cloud cost analyst): .pdf/.docx/.txt/.md")
+    ap.add_argument("--resume-a", help="Lane A resume (AI consulting and FinOps): .pdf/.docx/.txt/.md")
+    ap.add_argument("--resume-b", help="Lane B resume (Data / Business Analyst): .pdf/.docx/.txt/.md")
     ap.add_argument("--resume-dir", help="Folder holding both resumes, e.g. your iCloud Drive resume folder "
                                          f"({ICLOUD_DRIVE}/<folder>). Picked by file name "
-                                         "(Lane A: 'AI'/'GenAI'/'consult'; Lane B: 'FinOps'/'cloud'/'DA'/'analyst'); "
+                                         "(Lane A: 'AI'/'GenAI'/'consult'/'FinOps'; Lane B: 'DA'/'BA'/'data'/'analyst'); "
                                          "--resume-a/--resume-b override.")
     ap.add_argument("--sheet-id", help="Use this existing sheet instead of creating one")
     ap.add_argument("--repo", help="owner/name of the GitHub repo (default: detected by gh)")
