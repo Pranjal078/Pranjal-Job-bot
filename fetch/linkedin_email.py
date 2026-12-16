@@ -117,6 +117,36 @@ _LI_REDIRECT_RE = re.compile(
 
 
 
+def _company_and_location(anchor, title: str, job_id: str) -> tuple[str, str]:
+    """Company and location from the job card around a title link.
+
+    Current alerts (2026) put "Company · Location" on the line under the title.
+    The card is the nearest parent that has more text than the title and links
+    to no other job.
+    """
+    for parent in anchor.parents:
+        if parent.name in ("body", "html", "[document]"):
+            break
+        other_ids = {
+            m.group(1)
+            for a in parent.find_all("a", href=True)
+            for m in [_LI_JOB_URL_RE.search(a["href"]) or _LI_REDIRECT_RE.search(a["href"])]
+            if m
+        } - {job_id}
+        if other_ids:
+            break
+        strings = [t for t in parent.stripped_strings if t != title]
+        if not strings:
+            continue
+        line = strings[0]
+        if " · " in line:
+            company, _, location = line.partition(" · ")
+            return company.strip()[:100], location.strip()[:100]
+        # Older layout: company and location as separate lines
+        return line[:100], (strings[1][:100] if len(strings) > 1 else "")
+    return "", ""
+
+
 def _parse_linkedin_email(raw_bytes: bytes) -> list[dict]:
     """
     Parse a single LinkedIn job-alert HTML email and extract job listings.
@@ -150,7 +180,6 @@ def _parse_linkedin_email(raw_bytes: bytes) -> list[dict]:
         job_id = match.group(1)
         if job_id in seen_job_ids:
             continue
-        seen_job_ids.add(job_id)
 
         # Canonical job URL (no tracking params)
         job_url = f"https://www.linkedin.com/jobs/view/{job_id}"
@@ -165,24 +194,12 @@ def _parse_linkedin_email(raw_bytes: bytes) -> list[dict]:
                 title = title_tag.get_text(strip=True) if title_tag else ""
 
         if not title or len(title) < 3:
+            # Each card links the company logo first, with no text; wait for the
+            # titled link to the same job instead of dropping the job here.
             continue
+        seen_job_ids.add(job_id)
 
-        # Company and location: look for sibling/child text elements
-        company = ""
-        location = ""
-        container = anchor.find_parent(["td", "div", "li", "tr"])
-        if container:
-            # LinkedIn usually puts company then location as separate spans/divs
-            text_nodes = [
-                t.get_text(strip=True)
-                for t in container.find_all(["span", "p", "div"])
-                if t.get_text(strip=True) and t.get_text(strip=True) != title
-            ]
-            # Heuristic: first distinct text = company, second = location
-            if len(text_nodes) >= 1:
-                company = text_nodes[0][:100]
-            if len(text_nodes) >= 2:
-                location = text_nodes[1][:100]
+        company, location = _company_and_location(anchor, title, job_id)
 
         jobs.append({
             "title": title[:200],
