@@ -34,10 +34,10 @@ class TestReadResume:
     def test_txt(self, workdir):
         assert bootstrap.read_resume("a.txt").startswith("Experienced analyst.")
 
-    def test_rejects_docx(self, workdir):
-        (workdir / "cv.docx").write_text("x")
+    def test_rejects_pages(self, workdir):
+        (workdir / "cv.pages").write_text("x")
         with pytest.raises(RuntimeError, match="Unsupported"):
-            bootstrap.read_resume("cv.docx")
+            bootstrap.read_resume("cv.pages")
 
     def test_rejects_near_empty(self, workdir):
         (workdir / "empty.txt").write_text("hi")
@@ -159,3 +159,51 @@ class TestResumeSecretsReachScoring:
         env = {k: v for k, v in os.environ.items() if not k.startswith("RESUME_LANE")}
         with patch.dict(os.environ, env, clear=True):
             assert get_lanes({})["B"]["summary"].startswith("Target roles")
+
+
+# --- .docx resumes and --resume-dir (e.g. an iCloud Drive folder) ---
+
+def _write_docx(path, paragraphs):
+    import zipfile
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f"<w:document {ns}><w:body>{body}</w:body></w:document>")
+
+
+class TestResumeFiles:
+    def test_reads_docx(self, tmp_path):
+        f = tmp_path / "cv.docx"
+        _write_docx(f, ["Pranjal Sharma", "GenAI consultant. " * 20])
+        text = bootstrap.read_resume(str(f))
+        assert text.startswith("Pranjal Sharma\nGenAI consultant.")
+
+    def test_bad_docx(self, tmp_path):
+        f = tmp_path / "cv.docx"
+        f.write_text("not a zip")
+        with pytest.raises(RuntimeError, match="Word file"):
+            bootstrap.read_resume(str(f))
+
+    def test_icloud_placeholder_explained(self, tmp_path):
+        (tmp_path / ".cv.pdf.icloud").write_bytes(b"")
+        with pytest.raises(FileNotFoundError, match="not downloaded"):
+            bootstrap.read_resume(str(tmp_path / "cv.pdf"))
+
+    def test_pick_resumes_by_name(self, tmp_path):
+        for n in ("Pranjal_Sharma_Resume_AI.docx", "Pranjal_Sharma_DA_Immediate_Joiner.pdf", "notes.key"):
+            (tmp_path / n).write_text("x")
+        picked = bootstrap.pick_resumes(str(tmp_path))
+        assert picked["A"].name == "Pranjal_Sharma_Resume_AI.docx"
+        assert picked["B"].name == "Pranjal_Sharma_DA_Immediate_Joiner.pdf"
+
+    def test_pick_resumes_ambiguous(self, tmp_path):
+        for n in ("Resume_AI_v1.pdf", "Resume_AI_v2.pdf"):
+            (tmp_path / n).write_text("x")
+        with pytest.raises(RuntimeError, match="--resume-a"):
+            bootstrap.pick_resumes(str(tmp_path))
+
+    def test_pick_resumes_nothing_matches(self, tmp_path):
+        (tmp_path / "cv.pdf").write_text("x")
+        (tmp_path / ".old.pdf.icloud").write_text("")
+        with pytest.raises(RuntimeError, match="Not downloaded from iCloud yet: old.pdf"):
+            bootstrap.pick_resumes(str(tmp_path))

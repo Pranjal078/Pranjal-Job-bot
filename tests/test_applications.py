@@ -206,3 +206,52 @@ class TestGmailAuth:
         with patch.dict(os.environ, {"GMAIL_TOKEN_PATH": str(tmp_path / "nope.json")}), \
              patch.object(gmail_auth, "_cached_creds", None):
             assert gmail_auth.load_credentials() is None
+
+
+# --- Naukri batch confirmations: "You applied for N jobs on DD Mon" ---
+
+NAUKRI_APPLIED_HTML = """
+<html><body>
+<div>Your applications were sent, Good luck!</div>
+<div>Applied on December 14, 2026</div>
+<a href="https://dl.naukri.com?data=x&redirect=https%3A%2F%2Fwww.naukri.com%2Fjob-listings-111126804155%3Fxp%3D1%26utm_source%3DappliedJD">
+  <div>AI Consultant</div><div>Zeta Labs</div></a>
+<a href="https://dl.naukri.com?data=x&redirect=https%3A%2F%2Fwww.naukri.com%2Fjob-listings-222126804155%3Fxp%3D2%26utm_source%3DappliedJD">
+  <div>FinOps Analyst</div><div>CloudCo</div></a>
+<a href="https://www.naukri.com/myapply/historypage">Track applications</a>
+<div>Similar jobs for you</div>
+<a href="https://dl.naukri.com?data=x&redirect=https%3A%2F%2Fwww.naukri.com%2Fjob-listings-x-333126804155%3Futm_source%3DsuggestedJD">
+  <div>Data Analyst</div><div>Other Co</div></a>
+</body></html>
+"""
+
+
+class TestNaukriApplied:
+    def _raw(self, html=NAUKRI_APPLIED_HTML):
+        return make_raw_email("You applied for 2 jobs on 14 Dec", html=html, sender="Naukri <info@naukri.com>")
+
+    def test_one_row_per_applied_job_and_similar_jobs_ignored(self):
+        entries = applications.parse_confirmations(self._raw(), "n1")
+        assert [(e["role"], e["company"]) for e in entries] == [
+            ("AI Consultant", "Zeta Labs"), ("FinOps Analyst", "CloudCo")]
+        assert [e["message_id"] for e in entries] == ["n1#1", "n1#2"]
+        assert all(e["platform"] == "Naukri" for e in entries)
+
+    def test_text_fallback_without_applied_links(self):
+        html = ("<div>Applied on December 14, 2026</div><div>AI Business Analyst</div><div>Acme</div>"
+                "<a href='https://www.naukri.com/myapply'>Track applications</a>"
+                "<div>Similar jobs for you</div><div>Other</div>")
+        entries = applications.parse_confirmations(self._raw(html), "n2")
+        assert [(e["role"], e["company"]) for e in entries] == [("AI Business Analyst", "Acme")]
+
+    def test_not_naukri_sender_is_not_a_batch(self):
+        raw = make_raw_email("You applied for 2 jobs on 14 Dec", html=NAUKRI_APPLIED_HTML, sender="x@spam.com")
+        assert applications.parse_confirmations(raw, "n3") == []
+
+    def test_query_includes_naukri(self):
+        assert '(from:naukri.com subject:"you applied for")' in build_query(8)
+
+    def test_collect_expands_batch(self):
+        gmail = make_gmail_service({"n1": self._raw()})
+        entries = applications.collect_confirmations(CONFIG, gmail=gmail)
+        assert len(entries) == 2

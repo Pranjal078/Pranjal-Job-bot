@@ -9,7 +9,8 @@ Does everything that can be automated after the bot's Gmail / Sheets / lanes cha
      Gmail read-only + Sheets scopes. An expired token is replaced automatically.
   3. Creates a "Job Pipeline" Google Sheet with an Applications tab
      (or uses --sheet-id / JOB_PIPELINE_SHEET_ID if you already have one).
-  4. Reads your two resumes (--resume-a / --resume-b: .txt, .md or .pdf).
+  4. Reads your two resumes (--resume-a / --resume-b, or --resume-dir to pick
+     both from a folder such as iCloud Drive: .pdf, .docx, .txt or .md).
   5. Saves the GitHub Actions secrets with the gh CLI:
        GMAIL_TOKEN_JSON, GMAIL_CREDENTIALS_JSON, JOB_PIPELINE_SHEET_ID,
        RESUME_LANE_A, RESUME_LANE_B
@@ -20,6 +21,7 @@ Does everything that can be automated after the bot's Gmail / Sheets / lanes cha
 
 Usage:
   python bootstrap.py --resume-a ~/cv_ai.pdf --resume-b ~/cv_finops.pdf
+  python bootstrap.py --resume-dir "~/Library/Mobile Documents/com~apple~CloudDocs/Resume"
   python bootstrap.py --token-only      # weekly: re-sign-in + update GMAIL_TOKEN_JSON only
   python bootstrap.py --no-github       # do everything locally, set no secrets
 
@@ -30,6 +32,7 @@ the GitHub CLI (`gh auth login`) for the secrets step.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -137,25 +140,102 @@ def create_pipeline_sheet(sheets, tab: str = "Applications") -> tuple[str, str]:
 # Resumes
 # ─────────────────────────────────────────────────────────────────────────────
 
+RESUME_SUFFIXES = (".pdf", ".docx", ".txt", ".md")
+ICLOUD_DRIVE = "~/Library/Mobile Documents/com~apple~CloudDocs"
+# Words in a file name that point to a lane, for --resume-dir.
+LANE_NAME_HINTS = {
+    "A": ("ai", "genai", "gen-ai", "llm", "consult", "consultant"),
+    "B": ("finops", "cloud", "cost", "da", "data", "analyst"),
+}
+
+
+def _docx_text(p: Path) -> str:
+    """Plain text from a .docx (no extra dependency: it is a zip of XML)."""
+    import zipfile
+    from xml.etree import ElementTree as ET
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    try:
+        with zipfile.ZipFile(p) as z:
+            root = ET.fromstring(z.read("word/document.xml"))
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise RuntimeError(f"Could not read {p} as a Word file: {e}")
+    lines = []
+    for para in root.iter(f"{ns}p"):
+        parts = []
+        for node in para.iter():
+            if node.tag == f"{ns}t":
+                parts.append(node.text or "")
+            elif node.tag in (f"{ns}tab",):
+                parts.append("\t")
+            elif node.tag in (f"{ns}br", f"{ns}cr"):
+                parts.append("\n")
+        lines.append("".join(parts))
+    return "\n".join(lines)
+
+
 def read_resume(path: str) -> str:
     p = Path(path).expanduser()
     if not p.exists():
+        placeholder = p.with_name(f".{p.name}.icloud")
+        if placeholder.exists():
+            raise FileNotFoundError(
+                f"{p.name} is in iCloud but not downloaded to this Mac. In Finder, right-click it "
+                f"and choose Download Now (or run: brctl download \"{p}\"), then run this again.")
         raise FileNotFoundError(f"Resume not found: {p}")
-    if p.suffix.lower() == ".pdf":
+    suffix = p.suffix.lower()
+    if suffix == ".pdf":
         try:
             from pypdf import PdfReader
         except ImportError:
             raise RuntimeError("Reading PDFs needs pypdf: pip install pypdf (or pass a .txt export).")
         text = "\n".join((page.extract_text() or "") for page in PdfReader(str(p)).pages)
-    elif p.suffix.lower() in (".txt", ".md", ""):
+    elif suffix == ".docx":
+        text = _docx_text(p)
+    elif suffix in (".txt", ".md", ""):
         text = p.read_text(encoding="utf-8", errors="replace")
     else:
-        raise RuntimeError(f"Unsupported resume format '{p.suffix}'. Use .pdf, .txt or .md "
-                           "(export a Google Doc / Word file as PDF).")
+        raise RuntimeError(f"Unsupported resume format '{p.suffix}'. Use .pdf, .docx, .txt or .md "
+                           "(export Pages / Google Docs files as PDF or Word).")
     text = "\n".join(line.rstrip() for line in text.splitlines() if line.strip())
     if len(text) < 200:
         raise RuntimeError(f"Very little text extracted from {p} — is it a scanned PDF? Try a .txt export.")
     return text
+
+
+def _name_tokens(name: str) -> set[str]:
+    return set(re.split(r"[^a-z0-9]+", name.lower()))
+
+
+def pick_resumes(folder: str) -> dict[str, Path]:
+    """Choose the Lane A and Lane B resumes in a folder by their file names.
+
+    Returns {"A": path, "B": path} for the lanes it can tell apart. Raises with
+    the list of files when a lane matches several files or none can be told apart.
+    """
+    d = Path(folder).expanduser()
+    if not d.is_dir():
+        raise FileNotFoundError(f"Resume folder not found: {d}")
+    files = sorted(
+        f for f in d.iterdir()
+        if f.is_file() and f.suffix.lower() in RESUME_SUFFIXES and not f.name.startswith(".")
+    )
+    pending = sorted(f.name[1:-len(".icloud")] for f in d.iterdir() if f.name.endswith(".icloud"))
+    picked: dict[str, Path] = {}
+    for lane, hints in LANE_NAME_HINTS.items():
+        matches = [f for f in files if _name_tokens(f.stem) & set(hints)]
+        others = [f for f in matches if f not in picked.values()]
+        if len(others) == 1:
+            picked[lane] = others[0]
+        elif len(others) > 1:
+            names = ", ".join(f.name for f in others)
+            raise RuntimeError(f"Several files in {d} look like Lane {lane} resumes ({names}). "
+                               f"Pass --resume-{lane.lower()} with the one to use.")
+    if not picked:
+        listing = ", ".join(f.name for f in files) or "no .pdf/.docx/.txt/.md files"
+        extra = f" Not downloaded from iCloud yet: {', '.join(pending)}." if pending else ""
+        raise RuntimeError(f"Could not tell which resume is which in {d} ({listing}).{extra} "
+                           "Pass --resume-a and --resume-b.")
+    return picked
 
 
 def update_env_file(key: str, value: str, env_path: str = ".env") -> None:
@@ -178,8 +258,12 @@ def local_dry_run(env: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="One-command setup for the job bot.")
-    ap.add_argument("--resume-a", help="Lane A resume (AI for FinOps / AI consulting): .pdf/.txt/.md")
-    ap.add_argument("--resume-b", help="Lane B resume (FinOps and cloud cost analyst): .pdf/.txt/.md")
+    ap.add_argument("--resume-a", help="Lane A resume (AI for FinOps / AI consulting): .pdf/.docx/.txt/.md")
+    ap.add_argument("--resume-b", help="Lane B resume (FinOps and cloud cost analyst): .pdf/.docx/.txt/.md")
+    ap.add_argument("--resume-dir", help="Folder holding both resumes, e.g. your iCloud Drive resume folder "
+                                         f"({ICLOUD_DRIVE}/<folder>). Picked by file name "
+                                         "(Lane A: 'AI'/'GenAI'/'consult'; Lane B: 'FinOps'/'cloud'/'DA'/'analyst'); "
+                                         "--resume-a/--resume-b override.")
     ap.add_argument("--sheet-id", help="Use this existing sheet instead of creating one")
     ap.add_argument("--repo", help="owner/name of the GitHub repo (default: detected by gh)")
     ap.add_argument("--credentials", default="credentials.json")
@@ -223,6 +307,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # 4. Resumes
     resumes = {}
+    if args.resume_dir:
+        picked = pick_resumes(args.resume_dir)
+        args.resume_a = args.resume_a or (str(picked["A"]) if "A" in picked else None)
+        args.resume_b = args.resume_b or (str(picked["B"]) if "B" in picked else None)
     for lane, path in (("A", args.resume_a), ("B", args.resume_b)):
         if path:
             resumes[f"RESUME_LANE_{lane}"] = read_resume(path)

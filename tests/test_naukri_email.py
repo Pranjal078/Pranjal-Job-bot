@@ -152,3 +152,98 @@ class TestOldNaukriApiRemoved:
             if "tests" in path.parts or "venv" in str(path):
                 continue
             assert "naukri.com/jobapi" not in path.read_text(encoding="utf-8"), path
+
+
+# --- Formats seen in real Naukri mail (Dec 2026); synthetic copies of the layout ---
+
+def _dl(target: str) -> str:
+    """A dl.naukri.com tracking link whose redirect= holds the real target."""
+    return "https://dl.naukri.com?data=%7B%22clickPosition%22%3A1%7D&redirect=" + quote(target, safe="")
+
+
+SIMILAR_JOBS_HTML = f"""
+<html><body>
+<p>Similar jobs for you</p>
+<table><tr><td>
+  <a href="{_dl('https://www.naukri.com/job-listings-genai-consultant-zeta-gurugram-2-to-5-years-121126913652?xp=1&utm_source=suggestedJD')}">
+    <div>GenAI Consultant</div><div>Zeta Labs</div><div>4.3</div><div>Gurugram</div></a>
+</td></tr></table>
+</body></html>
+"""
+
+INVITE_HTML = """
+<html><body>
+<p style="display:none">Job invite from recruiter. Apply now!</p>
+<div>Pranjal, you're invited to apply to this job</div>
+<div>Hiring for Acme Cloud</div><div>Posted by Talent Partners</div>
+<div>AI Solutions Analyst</div><div>Bengaluru, Delhi / NCR</div>
+<div>2 - 5 years</div><div>Not Disclosed</div><div>In office</div>
+<a href="https://www.naukri.com/durl/abc">Apply now</a>
+<div>Job description</div><div>Build GenAI pilots for cloud cost optimisation.</div>
+</body></html>
+"""
+
+DIGEST_HTML = """
+<html><body>
+<div>Apply to these new jobs directly sent by recruiters</div>
+<a href="https://www.naukri.com/mnjuser/inbox?utmMedium=email&src=rmj_digest&mailId=200726808063&type=digestNvite">
+  <table><tr><td>FinOps Analyst</td></tr>
+  <tr><td><a href="https://www.naukri.com/mnjuser/inbox?src=rmj_digest&mailId=200726808063&type=digestNvite">Gurugram</a></td></tr>
+  <tr><td><span>3 - 5 Years</span> <span>₹</span> <span>12.0 - 20.0 LPA</span></td></tr>
+  <tr><td>Rashi</td></tr></table>
+</a>
+<a href="https://www.naukri.com/mnjuser/inbox?src=rmj_digest_view_all">View all jobs</a>
+</body></html>
+"""
+
+
+class TestRealNaukriFormats:
+    def test_redirect_parameter_link_without_slug(self):
+        href = _dl("https://www.naukri.com/job-listings-291126804155?xp=1&utm_source=appliedJD")
+        assert _canonical_job(href) == ("291126804155", "", "https://www.naukri.com/job-listings-291126804155")
+
+    def test_similar_jobs_via_dl_links(self):
+        jobs = _parse_naukri_email(make_raw_email("Jobs you may like", html=SIMILAR_JOBS_HTML), message_id="s1")
+        assert len(jobs) == 1
+        assert jobs[0]["title"] == "GenAI Consultant"
+        assert jobs[0]["company"] == "Zeta Labs"
+        assert jobs[0]["location"] == "Gurugram"
+        assert jobs[0]["url"].endswith("-121126913652")
+
+    def test_recruiter_job_invite(self):
+        raw = make_raw_email("✉️ Job | AI Solutions Analyst in Acme Cloud - Bengaluru, Delhi / NCR",
+                             html=INVITE_HTML, sender="Talent Partners <x1@naukri.com>")
+        jobs = _parse_naukri_email(raw, message_id="inv1")
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job["title"] == "AI Solutions Analyst"
+        assert job["company"] == "Acme Cloud"
+        assert job["location"] == "Bengaluru, Delhi / NCR"
+        assert job["url"] == "https://mail.google.com/mail/u/0/#all/inv1"
+        assert "2 - 5 years" in job["description"]
+        assert "GenAI pilots" in job["description"]
+
+    def test_recruiter_digest(self):
+        raw = make_raw_email("You have a new job in your inbox!", html=DIGEST_HTML)
+        jobs = _parse_naukri_email(raw, message_id="d1")
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job["title"] == "FinOps Analyst"
+        assert job["location"] == "Gurugram"
+        assert job["url"] == "https://www.naukri.com/mnjuser/inbox?mailId=200726808063"
+        assert job["comp_if_available"] == "12.0 - 20.0 LPA"
+        assert "3 - 5 Years" in job["description"]
+
+    @pytest.mark.parametrize("subject", [
+        "Be first to apply—with Neo🚀",
+        "2 recruiter(s) expressed interest in your Naukri profile",
+        "Recruiters may never reach your profile",
+        "IIT Mandi iHub × Naukri 360: AI Bootcamp",
+        "Know your service progress so far on Naukri.com",
+    ])
+    def test_marketing_mail_yields_no_jobs(self, subject):
+        raw = make_raw_email(subject, html="<p>Neo scans thousands of jobs for you. Upgrade now.</p>")
+        assert _parse_naukri_email(raw, message_id="m1") == []
+
+    def test_query_skips_minis_newsletters(self):
+        assert "-from:minis.naukri.com" in NAUKRI_QUERY

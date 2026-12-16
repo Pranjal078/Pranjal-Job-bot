@@ -20,6 +20,7 @@ import os
 import re
 from datetime import datetime, timezone
 from email.utils import parseaddr
+from urllib.parse import unquote
 
 from bs4 import BeautifulSoup
 
@@ -86,9 +87,48 @@ _SENDER_NOISE = re.compile(
 )
 
 
+# Naukri sends one mail per batch: "You applied for 3 jobs on 30 Nov".
+NAUKRI_APPLIED_RE = re.compile(r"^\s*you applied for \d+ jobs? on\b", re.I)
+
+
 def build_query(lookback_days: int = 8) -> str:
     phrases = " OR ".join(f'subject:"{p}"' for p in SUBJECT_PHRASES)
-    return f"newer_than:{lookback_days}d ({phrases})"
+    naukri = '(from:naukri.com subject:"you applied for")'
+    return f"newer_than:{lookback_days}d ({phrases} OR {naukri})"
+
+
+def _naukri_applied_jobs(html: str) -> list[tuple[str, str]]:
+    """(role, company) pairs from a Naukri 'You applied for N jobs' mail.
+
+    Only the jobs above "Track applications" are the ones applied to; the
+    "Similar jobs for you" list below them is ignored.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    pairs: list[tuple[str, str]] = []
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        for _ in range(3):
+            if "appliedjd" in href.lower():
+                break
+            href = unquote(href)
+        if "appliedjd" not in href.lower():
+            continue
+        strings = list(a.stripped_strings)
+        if strings:
+            pair = (strings[0], strings[1] if len(strings) > 1 else "")
+            if pair not in pairs:
+                pairs.append(pair)
+    if pairs:
+        return pairs
+    # Fallback on text layout: Applied on <date> | Role | Company | ... | Track applications
+    parts = list(soup.stripped_strings)
+    try:
+        start = next(i for i, x in enumerate(parts) if x.lower().startswith("applied on"))
+        end = next(i for i, x in enumerate(parts) if x.lower() == "track applications" and i > start)
+    except StopIteration:
+        return []
+    block = [x for x in parts[start + 1:end] if not x.lower().startswith("applied on")]
+    return [(block[i], block[i + 1] if i + 1 < len(block) else "") for i in range(0, len(block), 2)]
 
 
 def _clean(value: str | None) -> str:
@@ -140,6 +180,28 @@ def extract_company_role(subject: str, sender: str = "") -> tuple[str, str]:
 def is_rejection(text: str) -> bool:
     low = (text or "").lower()
     return any(marker in low for marker in REJECTION_MARKERS)
+
+
+def parse_confirmations(raw_bytes: bytes, message_id: str) -> list[dict]:
+    """All sheet row dicts for one mail: several for a Naukri batch, else at most one."""
+    subject = get_header(raw_bytes, "Subject")
+    sender = get_header(raw_bytes, "From")
+    if NAUKRI_APPLIED_RE.search(subject or "") and "naukri" in (sender or "").lower():
+        html = extract_html_body(raw_bytes)
+        pairs = _naukri_applied_jobs(html) if html else []
+        date = get_email_date(raw_bytes)
+        if not pairs:
+            pairs = [("", "")]
+        return [{
+            "email_date": date,
+            "company": _clean(company) or "Unknown",
+            "role": _clean(role) or "Unknown",
+            "platform": "Naukri",
+            "subject": subject[:300],
+            "message_id": f"{message_id}#{n}",
+        } for n, (role, company) in enumerate(pairs, 1)]
+    entry = parse_confirmation(raw_bytes, message_id)
+    return [entry] if entry else []
 
 
 def parse_confirmation(raw_bytes: bytes, message_id: str) -> dict | None:
@@ -224,12 +286,9 @@ def collect_confirmations(config: dict, gmail=None) -> list[dict]:
     entries = []
     for msg_id, raw in messages:
         try:
-            entry = parse_confirmation(raw, msg_id)
+            entries.extend(parse_confirmations(raw, msg_id))
         except Exception as e:
             logger.warning("Could not parse confirmation mail %s: %s", msg_id, e)
-            continue
-        if entry:
-            entries.append(entry)
     entries.sort(key=lambda e: e["email_date"])
     return entries
 

@@ -36,7 +36,7 @@ Job_search_bot/
 │   ├── company_careers.py   ← 24 company career fetchers (Workday, Oracle, SmartRecruiters, etc.)
 │   ├── indeed.py            ← Indeed India public RSS feed
 │   ├── iimjobs.py           ← IIMJobs public analytics & consulting RSS
-│   ├── naukri_email.py      ← Parse Naukri job-alert + recruiter emails (Gmail API)
+│   ├── naukri_email.py      ← Parse Naukri alerts, recruiter invites and digests (Gmail API)
 │   ├── gmail_auth.py        ← Shared Google OAuth token, Gmail + Sheets helpers
 │   ├── remoteok.py          ← RemoteOK public JSON API
 │   ├── weworkremotely.py    ← We Work Remotely RSS
@@ -69,6 +69,8 @@ After `pip install -r requirements.txt`, with `credentials.json` in the folder a
 
 ```bash
 python bootstrap.py --resume-a path/to/ai_resume.pdf --resume-b path/to/finops_resume.pdf
+# or pick both from a folder (e.g. iCloud Drive) by file name; .pdf, .docx, .txt and .md all work:
+python bootstrap.py --resume-dir "~/Library/Mobile Documents/com~apple~CloudDocs/Resume"
 ```
 
 It enables the Gmail and Sheets APIs (if `gcloud` is installed), signs you in to Google once, creates a **Job Pipeline** sheet, saves the GitHub secrets (`GMAIL_TOKEN_JSON`, `GMAIL_CREDENTIALS_JSON`, `JOB_PIPELINE_SHEET_ID`, `RESUME_LANE_A`, `RESUME_LANE_B`), and runs a local dry run. Resume text is kept in secrets, not in this public repo. Add `--enable-schedule` to switch the daily workflow back on.
