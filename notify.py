@@ -44,6 +44,20 @@ def _escape_html(text: str) -> str:
     )
 
 
+def lane_label(job: dict) -> str:
+    """'Lane A · AI for FinOps / AI consulting (A 82 / B 40)', or '' if untagged."""
+    lane = job.get("lane")
+    if not lane:
+        return ""
+    label = f"Lane {lane}"
+    if job.get("lane_name"):
+        label += f" · {job['lane_name']}"
+    ai = job.get("ai_lane_scores")
+    if ai and "A" in ai and "B" in ai:
+        label += f" (A {ai['A']} / B {ai['B']})"
+    return label
+
+
 def _is_company_job(job: dict) -> bool:
     """Check if a job is from a direct company career page."""
     src = job.get("source", "")
@@ -76,6 +90,7 @@ def _format_job_html(job: dict) -> str:
     return (
         f'• {highlight_badge}{visa_badge}<b><a href="{url}">{title}</a></b> @ {company}\n'
         f'  📍 {location}  {flagged}💰 {comp_str}  📅 {posted}\n'
+        + (f'  🎯 {_escape_html(lane_label(job))}\n' if lane_label(job) else "")
         + (f'  🤖 {_escape_html(job["ai_reason"])}\n' if job.get("ai_reason") else "")
     )
 
@@ -94,6 +109,7 @@ def _format_job_plain(job: dict) -> str:
     return (
         f"• {highlight_badge}{title} @ {company}{visa_badge}\n"
         f"  📍 {location}  💰 {comp}{flagged}  📅 {posted}\n"
+        + (f"  🎯 {lane_label(job)}\n" if lane_label(job) else "")
         + (f"  🤖 {job['ai_reason']}\n" if job.get("ai_reason") else "")
         + f"  {url}\n"
     )
@@ -314,7 +330,9 @@ def send_email(jobs: list[dict], config: dict) -> bool:
             posted = job.get("posted_date", "")[:10]
             html_parts.append(
                 f'<li><a href="{url}"><strong>{title}</strong></a> @ {company}<br>'
-                f'📍 {location} &nbsp; 💰 {comp}{flagged} &nbsp; 📅 {posted}</li>'
+                f'📍 {location} &nbsp; 💰 {comp}{flagged} &nbsp; 📅 {posted}'
+                + (f'<br>🎯 {_escape_html(lane_label(job))}' if lane_label(job) else "")
+                + '</li>'
             )
         html_parts.append("</ul>")
     html_parts.append("</body></html>")
@@ -412,6 +430,8 @@ def _print_dry_run(jobs: list[dict]):
                 ai_reason = job.get("ai_reason", "")
                 posted = job.get("posted_date", "")[:10]
                 print(f"  •{star}{visa} {title} @ {company}{score_str}")
+                if lane_label(job):
+                    print(f"    🎯 {lane_label(job)}")
                 if ai_reason:
                     print(f"    🤖 {ai_reason}")
                 print(f"    📍 {location}  💰 {comp}{flagged}  📅 {posted}")

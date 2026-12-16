@@ -25,6 +25,15 @@ on:
           - weworkremotely
           - company_careers
           - linkedin_email
+          - naukri_email
+      applications_only:
+        description: 'Only log application confirmation mails to the pipeline sheet'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 jobs:
   job-alert:
@@ -58,6 +67,7 @@ jobs:
           key: jobs-db-${{ hashFiles('config.yaml') }}-${{ github.run_number }}
           restore-keys: |
             jobs-db-${{ hashFiles('config.yaml') }}-
+            jobs-db-
 
       - name: Run job alert bot
         env:
@@ -67,6 +77,7 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_TO: ${{ secrets.SMTP_TO }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JOB_PIPELINE_SHEET_ID: ${{ secrets.JOB_PIPELINE_SHEET_ID }}
           GMAIL_TOKEN_PATH: token.json
           GMAIL_CREDENTIALS_PATH: credentials.json
         run: |
@@ -76,6 +87,9 @@ jobs:
           fi
           if [ -n "${{ github.event.inputs.source }}" ]; then
             ARGS="$ARGS --source ${{ github.event.inputs.source }}"
+          fi
+          if [ "${{ github.event.inputs.applications_only }}" = "true" ]; then
+            ARGS="$ARGS --applications-only"
           fi
           python main.py $ARGS
 

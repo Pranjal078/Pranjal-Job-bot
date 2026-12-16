@@ -9,11 +9,12 @@ A daily-run bot that pulls fresh job listings from public APIs and feeds, dedupl
 ## What It Does
 
 Every day (configurable cron), the bot:
-1. **Fetches** listings from 24 target company career pages (PwC, Oliver Wyman, Booz Allen, Roland Berger, Kearney, JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs, Naukri), and LinkedIn alert emails.
-2. **Filters & Verifies** by title keywords (including Technical Consulting), location (India/Remote), experience (~3 YOE), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
-3. **AI Scores** each filtered listing using the Gemini API (gemini-2.5-flash) for profile relevance, blending LLM scores with rule-based scoring.
+1. **Fetches** listings from 25 target company career pages (HSBC via Eightfold, PwC, Booz Allen, JPMC, Wells Fargo, Mastercard, Amex, Citi, Barclays, DB, Visa, PayPal, Walmart, Target, etc.), job platforms (RemoteOK, WeWorkRemotely, Indeed India, IIMJobs), and job-alert emails from LinkedIn and Naukri (job alerts + recruiter mails) read from Gmail.
+2. **Filters & Verifies** by title keywords (including Technical Consulting and AI Consultant / GenAI Consultant / AI Solutions Analyst / AI Business Analyst), location (Gurugram/Delhi NCR, Bengaluru, Remote India only), experience (2–5 years), age (7 days), compensation floor (₹10 LPA), and live URL verification (rejects dead/404s, generic redirects, closed job postings).
+3. **AI Scores** each filtered listing against two resume profiles — **Lane A: AI for FinOps / AI consulting** and **Lane B: FinOps and cloud cost analyst** — using the Gemini API, blends that with rule-based scoring, and tags each job with the lane that fits better (a keyword-based lane tag is applied even without Gemini).
 4. **Deduplicates** using a local SQLite database — you only see each listing once.
-5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**, with AI-generated one-line reasons for each match.
+5. **Sends** two dedicated Telegram digests: one for **Company Career Pages** and one for **Job Platforms**, with the lane tag and an AI-generated one-line reason for each match.
+6. **Logs applications**: application confirmation emails ("Thank you for applying", "Your application was sent to …") are appended to your job pipeline Google Sheet (`JOB_PIPELINE_SHEET_ID`).
 
 ---
 
@@ -27,14 +28,16 @@ Job_search_bot/
 ├── score.py                 ← Gemini AI relevance scoring (profile-based LLM scoring)
 ├── store.py                 ← SQLite dedup store
 ├── notify.py                ← Telegram two-message split + email fallback
-├── setup_gmail.py           ← One-time Gmail OAuth2 setup
+├── applications.py          ← Application confirmation mails → Google Sheet
+├── setup_gmail.py           ← One-time Gmail + Sheets OAuth2 setup
 ├── requirements.txt
 ├── .env.example             ← Copy to .env and fill in credentials
 ├── fetch/
 │   ├── company_careers.py   ← 24 company career fetchers (Workday, Oracle, SmartRecruiters, etc.)
 │   ├── indeed.py            ← Indeed India public RSS feed
 │   ├── iimjobs.py           ← IIMJobs public analytics & consulting RSS
-│   ├── naukri.py            ← Naukri public search API
+│   ├── naukri_email.py      ← Parse Naukri job-alert + recruiter emails (Gmail API)
+│   ├── gmail_auth.py        ← Shared Google OAuth token, Gmail + Sheets helpers
 │   ├── remoteok.py          ← RemoteOK public JSON API
 │   ├── weworkremotely.py    ← We Work Remotely RSS
 │   ├── linkedin_email.py    ← Parse LinkedIn job-alert emails (Gmail API)
@@ -48,7 +51,12 @@ Job_search_bot/
 │   ├── test_visa_and_live_filter.py ← Dead URL, generic redirect & closed text tests
 │   ├── test_company_careers.py
 │   ├── test_store.py
-│   └── test_fetch_remoteok.py
+│   ├── test_fetch_remoteok.py
+│   ├── test_naukri_email.py   ← Naukri alert/recruiter email parsing
+│   ├── test_hsbc_eightfold.py ← HSBC Eightfold fetcher (mocked HTTP)
+│   ├── test_targeting.py      ← AI titles, 2–5 YOE band, location rules
+│   ├── test_lanes.py          ← Lane A / Lane B scoring and tags
+│   └── test_applications.py   ← Application mails → Google Sheet
 └── .github/workflows/
     └── daily_job_alert.yml  ← GitHub Actions cron
 ```
@@ -100,6 +108,8 @@ python main.py --source remoteok --dry-run
 python main.py --source weworkremotely --dry-run
 python main.py --source company_careers --dry-run
 python main.py --source linkedin_email --dry-run
+python main.py --source naukri_email --dry-run
+python main.py --applications-only --dry-run   # application rows that would go to the sheet
 ```
 
 ### 6. Full run
@@ -130,13 +140,13 @@ python main.py --stats
    TELEGRAM_CHAT_ID=123456789
    ```
 
-### Gmail API — for LinkedIn email parsing
+### Gmail + Sheets API — LinkedIn/Naukri alert emails and the application log
 
-You only need this if `sources.linkedin_email: true` in `config.yaml`.
+Needed for `sources.linkedin_email`, `sources.naukri_email` and `application_tracking` in `config.yaml`.
 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/)
 2. Create a project (or use an existing one)
-3. **Enable the Gmail API**: APIs & Services → Enable APIs → search "Gmail API" → Enable
+3. **Enable the Gmail API and the Google Sheets API**: APIs & Services → Enable APIs
 4. **Create OAuth2 credentials**:
    - APIs & Services → Credentials → Create Credentials → OAuth client ID
    - Application type: **Desktop app**
@@ -147,7 +157,15 @@ You only need this if `sources.linkedin_email: true` in `config.yaml`.
    ```
    This opens a browser, asks you to sign in with Google, and saves `token.json`.
 
-> **Privacy**: The bot only requests `gmail.readonly` scope (read-only). It searches only for emails from `jobalerts-noreply@linkedin.com`. It never reads, modifies, or deletes your email.
+   If you already had a `token.json` from before the Sheets feature, re-run the script: it detects the missing Sheets scope and asks you to authorize again.
+
+> **Privacy**: The bot requests `gmail.readonly` (read-only Gmail) and `spreadsheets` (to append rows to your pipeline sheet). It only searches for LinkedIn job alerts (`jobalerts-noreply@linkedin.com`), mail from `naukri.com`, and application confirmation subjects. It never modifies or deletes your email.
+
+### Job pipeline Google Sheet — application log
+
+1. Create (or pick) a Google Sheet and copy its ID from the URL: `https://docs.google.com/spreadsheets/d/<SHEET_ID>/edit`
+2. Set `JOB_PIPELINE_SHEET_ID=<SHEET_ID>` in `.env` (and as a GitHub secret).
+3. Each run appends one row per new confirmation mail to the `Applications` tab (created with a header if missing): Logged At, Email Date, Company, Role, Platform, Subject, Gmail Message ID. Rows are de-duplicated by Gmail message ID; rejection mails are skipped.
 
 ### SMTP Email (optional fallback)
 
@@ -215,6 +233,7 @@ Go to your repo → **Settings** → **Secrets and variables** → **Actions** �
 | `SMTP_PASSWORD` | Your App Password |
 | `SMTP_TO` | Destination email |
 | `GEMINI_API_KEY` | Google AI Studio API key (optional, for AI scoring) |
+| `JOB_PIPELINE_SHEET_ID` | ID of the Google Sheet for the application log |
 
 **To get `GMAIL_TOKEN_JSON`:**
 ```bash
@@ -261,7 +280,7 @@ Direct postings from target enterprise career sites (PwC, Oliver Wyman, Booz All
 ```
 
 ### Message 2: 🌐 Job Platforms
-Matches from RemoteOK, WeWorkRemotely, LinkedIn Job Alerts, and the new Indian job platforms: **Indeed India**, **IIMJobs**, and **Naukri**:
+Matches from RemoteOK, WeWorkRemotely, LinkedIn and Naukri alert emails, **Indeed India**, and **IIMJobs**:
 
 ```
 🌐 Job Platforms Digest — 2024-01-15 06:00 UTC
@@ -281,7 +300,8 @@ Matches from RemoteOK, WeWorkRemotely, LinkedIn Job Alerts, and the new Indian j
 ```
 
 ### Visual Badges & Ranking
-- **`⭐` (Top Match)**: Highlighted listing scored >= 60 on composite profile fit (~3 YOE, target titles, target company pedigree, banking/fintech/consulting domain). Top-scoring jobs are ranked first in every message.
+- **`⭐` (Top Match)**: Highlighted listing scored >= 60 on composite profile fit (2–5 YOE, target titles, target company pedigree, banking/fintech/consulting domain). Top-scoring jobs are ranked first in every message.
+- **`🎯 Lane A / Lane B`**: Which resume fits better — Lane A (AI for FinOps / AI consulting) or Lane B (FinOps and cloud cost analyst). With Gemini enabled, both lane scores are shown, e.g. `(A 35 / B 88)`. Edit the lane summaries under `resume_lanes` in `config.yaml`.
 - **`✈️ [Visa/Relocation]`**: Mentions visa sponsorship or relocation assistance.
 - **`💰✅`**: Meets or exceeds the configured compensation floor (`comp_floor_lpa`).
 - **Dead URL Filter**: Every listing is verified live (rejects HTTP >= 400, generic landing page redirects, and closed job postings) before delivery.
@@ -349,7 +369,8 @@ tests/test_fetch_remoteok.py::TestRemoteOKFetch::test_returns_normalized_jobs PA
 - ❌ Resume tailoring or cover letter generation
 - ❌ LinkedIn login or any LinkedIn write actions
 - ❌ Scraping of authenticated/JS-rendered pages
-- ❌ Wellfound / Naukri (no public API — stubs exist for future use)
+- ❌ Wellfound (no public API — stub exists for future use)
+- ❌ Naukri's internal search API (against Naukri's terms) — Naukri jobs come only from alert/recruiter emails in your Gmail
 
 ---
 

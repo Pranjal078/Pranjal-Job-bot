@@ -8,21 +8,24 @@ Strategy per company:
   - Greenhouse: GET to https://boards-api.greenhouse.io/v1/boards/{token}/jobs
   - Workable: GET to https://apply.workable.com/api/v1/widget/accounts/{slug}
   - Oracle Cloud HCM: GET to {hcm_host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions
+  - Eightfold: GET to {careers_host}/api/apply/v2/jobs?domain=..&query=..&location=..
   - Fall back gracefully with a log message if an endpoint fails
   - Never scrape authenticated or JS-rendered pages
 
-Companies supported (24 live API integrations):
-  Wells Fargo, American Express, JPMorgan Chase, Mastercard, Walmart Global Tech,
+Companies supported (25 live API integrations):
+  HSBC (Eightfold), Wells Fargo, American Express, JPMorgan Chase, Mastercard, Walmart Global Tech,
   Citi, Barclays, Deutsche Bank, PayPal, Fractal Analytics, Genpact, Target,
   Visa, Freshworks, WNS, Swiggy, PhonePe, Razorpay, Tiger Analytics,
   PwC, Oliver Wyman, Booz Allen Hamilton, Roland Berger, Kearney.
 
 Companies skipped (no unauthenticated public API):
-  HSBC, Standard Chartered, Goldman Sachs, LatentView Analytics, ZS Associates,
+  Standard Chartered, Goldman Sachs, LatentView Analytics, ZS Associates,
   Mu Sigma, EXL Service, Flipkart, Myntra, Meesho, CRED, Zomato.
 """
 
+import html as html_lib
 import logging
+import re
 import requests
 from datetime import datetime, timezone
 from dateutil import parser as dateparser
@@ -232,14 +235,106 @@ def _fetch_oracle_hcm(company_name: str, api_url: str, preview_base_url: str, si
     return jobs
 
 
+def _strip_html(text: str) -> str:
+    return html_lib.unescape(re.sub(r"<[^>]+>", " ", text or "")).strip()
+
+
+def _eightfold_posted(item: dict) -> str:
+    """Eightfold gives epoch seconds (t_create / postedTs) or an ISO string."""
+    for key in ("t_create", "postedTs", "t_update", "creationTs", "posted_date"):
+        val = item.get(key)
+        if val in (None, ""):
+            continue
+        dt = parse_job_date(val)
+        if dt:
+            return dt.isoformat()
+    return ""
+
+
+def _fetch_eightfold(company_name: str, base_url: str, domain: str, queries: list[str],
+                     location: str = "India", num: int = 20) -> list[dict]:
+    """
+    Fetch jobs from an Eightfold careers site's public search API:
+        GET {base_url}/api/apply/v2/jobs?domain=..&query=..&location=..&start=0&num=..
+
+    Handles both the classic response ({"positions": [...]}) and the newer
+    wrapped one ({"data": {"positions": [...]}}).
+    """
+    url = f"{base_url.rstrip('/')}/api/apply/v2/jobs"
+    jobs: list[dict] = []
+    seen_ids: set[str] = set()
+    for query in queries:
+        params = {
+            "domain": domain,
+            "query": query,
+            "location": location,
+            "start": 0,
+            "num": num,
+            "sort_by": "timestamp",
+        }
+        try:
+            resp = requests.get(url, params=params, headers={**HEADERS, "Accept": "application/json"}, timeout=TIMEOUT)
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception as e:
+            logger.warning("%s: failed to fetch via Eightfold for '%s' (%s)", company_name, query, e)
+            continue
+
+        positions = data.get("positions")
+        if positions is None and isinstance(data.get("data"), dict):
+            positions = data["data"].get("positions")
+        for item in positions or []:
+            job_id = str(item.get("id") or item.get("ats_job_id") or "")
+            title = (item.get("name") or item.get("title") or "").strip()
+            if not title or job_id in seen_ids:
+                continue
+            seen_ids.add(job_id)
+
+            job_url = item.get("canonicalPositionUrl") or item.get("positionUrl") or ""
+            if job_url and job_url.startswith("/"):
+                job_url = f"{base_url.rstrip('/')}{job_url}"
+            if not job_url and job_id:
+                job_url = f"{base_url.rstrip('/')}/careers/job/{job_id}"
+
+            loc = item.get("location") or ""
+            locs = item.get("locations") or []
+            if not loc and locs:
+                loc = "; ".join(str(x) for x in locs)
+            remote = item.get("work_location_option") or item.get("workLocationOption") or ""
+            if isinstance(remote, str) and "remote" in remote.lower() and "remote" not in loc.lower():
+                loc = f"{loc} (Remote)".strip()
+
+            jobs.append({
+                "title": title,
+                "company": company_name,
+                "location": loc or "Various",
+                "url": job_url,
+                "posted_date": _eightfold_posted(item),
+                "source": f"{company_name} Careers",
+                "comp_if_available": None,
+                "description": _strip_html(item.get("job_description") or item.get("description") or "")[:3000],
+            })
+    return jobs
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Individual Company Fetchers
 # ─────────────────────────────────────────────────────────────────────────────
 
+HSBC_EIGHTFOLD_BASE = "https://portal.careers.hsbc.com"
+HSBC_EIGHTFOLD_DOMAIN = "hsbc.com"
+HSBC_QUERIES = ["analyst", "consultant", "finops", "AI"]
+
+
 def _fetch_hsbc() -> list[dict]:
-    """HSBC: Migrated from Workday to Eightfold/SuccessFactors behind active sessions."""
-    logger.info("HSBC: Skipped — migrated to Eightfold/SuccessFactors requiring authenticated candidate session.")
-    return []
+    """HSBC: public Eightfold careers search API (the same JSON the careers site loads)."""
+    return _fetch_eightfold(
+        company_name="HSBC",
+        base_url=HSBC_EIGHTFOLD_BASE,
+        domain=HSBC_EIGHTFOLD_DOMAIN,
+        queries=HSBC_QUERIES,
+        location="India",
+    )
 
 
 def _fetch_wells_fargo() -> list[dict]:

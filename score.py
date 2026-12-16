@@ -1,8 +1,20 @@
 """
-score.py — Gemini AI relevance scoring for filtered job listings.
+score.py — Two-lane resume scoring (Gemini AI + rule-based) for filtered job listings.
 
 Runs after apply_filters() and before notify() in the pipeline.
 Only scores listings that already passed keyword/comp/experience/freshness filters.
+
+Each job is scored against two resume profiles ("lanes", defined under
+`resume_lanes` in config.yaml):
+  Lane A — AI for FinOps / AI consulting
+  Lane B — FinOps and cloud cost analyst
+and tagged with the lane that fits better:
+  job["lane"]          "A" / "B" (None if no signal and no AI score)
+  job["lane_name"]     human-readable lane name
+  job["lane_keyword_hits"]  {"A": int, "B": int}  (rule-based, always set)
+  job["ai_lane_scores"]     {"A": 0-100, "B": 0-100} (only when Gemini scored it)
+A keyword-based lane tag is always applied; Gemini (when available)
+scores both lanes in a single call and overrides it.
 
 Gracefully falls back to existing rule-based scores on any failure:
   - Missing API key
@@ -14,6 +26,7 @@ Gracefully falls back to existing rule-based scores on any failure:
 import json
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -34,21 +47,22 @@ except (ImportError, OSError, TimeoutError) as _import_err:
 # ─────────────────────────────────────────────────────────────────────────────
 
 PROFILE_SUMMARY = """
-Candidate Profile:
+Candidate Profile (shared background for both resume lanes):
 - 3 years of experience as Technology Strategy & Transformation Analyst at Deloitte India
 - Client domains: Banking, Automotive, Electronics, FMCG
 - Technical skills: Cloud FinOps (AWS & GCP cost optimization), Cybersecurity assessments,
   SQL, Python, Power BI, Tableau, data analytics, business intelligence
 - Consulting experience: Technology consulting, digital transformation, IT strategy,
   cloud migration, process automation, stakeholder management
-- Target roles: Business Analyst, Product Analyst, Analytics Consultant, Data Analyst,
+- Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst, AI Business Analyst,
+  Business Analyst, Product Analyst, Analytics Consultant, Data Analyst,
   FinOps Analyst, Technical Consultant, Technology Consultant, Solutions Consultant,
   Implementation Consultant, Data Consultant, BI Consultant, Cloud Consultant
-- Seniority: Mid-level (~3 YOE). NOT looking for: entry-level/intern/fresher roles,
-  or senior roles (5+ YOE, Lead, Principal, Manager, Director, VP, Partner)
+- Seniority: roles asking for 2-5 years of experience. NOT looking for: entry-level/intern/fresher
+  roles, or senior roles (6+ YOE, Lead, Principal, Manager, Director, VP, Partner)
 - NOT looking for: Management Consulting, Strategy Consulting, Business Consulting,
   HR/Legal/Tax/Audit Consulting
-- Location: India (any major city) or Remote
+- Location: Gurugram / Delhi NCR, Bengaluru, or Remote (India) only
 - Compensation floor: ₹10 LPA or equivalent
 - Target companies include: JPMorgan Chase, Wells Fargo, Mastercard, American Express,
   Citi, HSBC, Barclays, Deutsche Bank, Goldman Sachs, Visa, PayPal, Standard Chartered,
@@ -59,15 +73,102 @@ Candidate Profile:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Resume lanes
+# ─────────────────────────────────────────────────────────────────────────────
+
+DEFAULT_LANES: dict[str, dict] = {
+    "A": {
+        "name": "AI for FinOps / AI consulting",
+        "summary": (
+            "Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst, AI Business Analyst, "
+            "and AI consulting applied to cloud cost (FinOps) and finance."
+        ),
+        "keywords": [
+            "ai", "genai", "gen ai", "generative ai", "llm", "machine learning", "ml",
+            "artificial intelligence", "agentic", "copilot", "prompt", "nlp", "ai solutions",
+            "ai consultant", "data science", "automation",
+        ],
+    },
+    "B": {
+        "name": "FinOps and cloud cost analyst",
+        "summary": (
+            "Target roles: FinOps Analyst, cloud cost analyst, Cloud Consultant, cloud cost "
+            "optimization and cloud financial management."
+        ),
+        "keywords": [
+            "finops", "cloud cost", "cost optimization", "cost optimisation", "cloud financial",
+            "billing", "chargeback", "showback", "savings plan", "reserved instance", "aws", "gcp",
+            "azure", "cloud economics", "cost analyst", "cloud consultant", "cloud spend",
+            "unit economics", "forecasting",
+        ],
+    },
+}
+
+
+def get_lanes(config: dict) -> dict[str, dict]:
+    """Return the resume lanes from config (falling back to the defaults per field)."""
+    configured = config.get("resume_lanes") or {}
+    lanes = {}
+    for key in ("A", "B"):
+        merged = dict(DEFAULT_LANES[key])
+        merged.update({k: v for k, v in (configured.get(key) or {}).items() if v})
+        lanes[key] = merged
+    return lanes
+
+
+def _keyword_hits(text: str, keywords: list[str]) -> int:
+    return sum(1 for kw in keywords if re.search(r"\b" + re.escape(kw.lower()) + r"\b", text))
+
+
+def rule_lane_scores(job: dict, lanes: dict[str, dict]) -> dict[str, int]:
+    """Keyword score per lane: title hits count 3x, description hits 1x."""
+    title = (job.get("title") or "").lower()
+    desc = (job.get("description") or "").lower()
+    return {
+        key: 3 * _keyword_hits(title, lane.get("keywords", [])) + _keyword_hits(desc, lane.get("keywords", []))
+        for key, lane in lanes.items()
+    }
+
+
+def _set_lane(job: dict, scores: dict[str, int], lanes: dict[str, dict], field: str) -> None:
+    job[field] = dict(scores)
+    a, b = scores.get("A", 0), scores.get("B", 0)
+    if a == b == 0:
+        lane = None
+    elif a == b:
+        # Tie: keep an earlier (AI) decision if any, else prefer B (the closer match to past experience)
+        lane = job.get("lane") or "B"
+    else:
+        lane = "A" if a > b else "B"
+    job["lane"] = lane
+    job["lane_name"] = lanes[lane]["name"] if lane else None
+
+
+def assign_rule_lanes(jobs: list[dict], config: dict) -> None:
+    """Tag every job with its better-fitting lane using keyword matches only."""
+    lanes = get_lanes(config)
+    for job in jobs:
+        _set_lane(job, rule_lane_scores(job, lanes), lanes, "lane_keyword_hits")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Gemini API interaction
 # ─────────────────────────────────────────────────────────────────────────────
 
 RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
+        "lane_a_score": {
+            "type": "integer",
+            "description": "0-100 fit of this job for the Lane A resume",
+        },
+        "lane_b_score": {
+            "type": "integer",
+            "description": "0-100 fit of this job for the Lane B resume",
+        },
         "relevance_score": {
             "type": "integer",
-            "description": "0-100 relevance score for how well this job matches the candidate profile",
+            "description": "0-100 overall relevance: the higher of the two lane scores",
         },
         "one_line_reason": {
             "type": "string",
@@ -79,12 +180,13 @@ RESPONSE_SCHEMA = {
             "description": "List of concerns like 'entry-level despite title', 'requires domain I lack', 'senior role mismatch'",
         },
     },
-    "required": ["relevance_score", "one_line_reason", "flags"],
+    "required": ["lane_a_score", "lane_b_score", "relevance_score", "one_line_reason", "flags"],
 }
 
 
-def _build_prompt(job: dict) -> str:
-    """Build the scoring prompt for a single job listing."""
+def _build_prompt(job: dict, lanes: dict[str, dict] | None = None) -> str:
+    """Build the two-lane scoring prompt for a single job listing."""
+    lanes = lanes or DEFAULT_LANES
     title = job.get("title", "Unknown")
     company = job.get("company", "Unknown")
     location = job.get("location", "Unknown")
@@ -98,6 +200,10 @@ def _build_prompt(job: dict) -> str:
 
     return f"""{PROFILE_SUMMARY}
 
+The candidate applies with one of two resumes:
+- Lane A ({lanes["A"]["name"]}): {lanes["A"]["summary"]}
+- Lane B ({lanes["B"]["name"]}): {lanes["B"]["summary"]}
+
 ---
 
 Job Listing to Score:
@@ -110,13 +216,15 @@ Job Listing to Score:
 
 ---
 
-Score this job listing for the candidate above. Return a JSON object with:
-1. relevance_score (0-100): How well does this job match the candidate's profile, skills, experience level, and career goals?
-2. one_line_reason: One concise sentence explaining the score.
-3. flags: List any concerns (empty list if none). Examples: "entry-level despite title", "requires 5+ years", "management consulting not technical", "domain mismatch".
+Score this job listing for the candidate above, once per resume lane. Return a JSON object with:
+1. lane_a_score (0-100): How well does this job fit the candidate applying with the Lane A resume?
+2. lane_b_score (0-100): How well does this job fit the candidate applying with the Lane B resume?
+3. relevance_score (0-100): The higher of lane_a_score and lane_b_score.
+4. one_line_reason: One concise sentence explaining the score and which lane fits better.
+5. flags: List any concerns (empty list if none). Examples: "entry-level despite title", "requires 5+ years", "management consulting not technical", "domain mismatch".
 
 Scoring guidelines:
-- 80-100: Excellent match — right title, right seniority, target company or domain, India/remote location
+- 80-100: Excellent match — right title, right seniority (2-5 years), target company or domain, Gurugram/NCR/Bengaluru/remote-India location
 - 60-79: Good match — mostly aligned but minor gaps (e.g. slightly different title, unknown company)
 - 40-59: Partial match — some relevant elements but significant gaps
 - 0-39: Poor match — wrong seniority, wrong domain, wrong location, or mismatched role type
@@ -151,8 +259,16 @@ def _call_gemini(model, prompt: str, timeout: int = 10) -> dict | None:
             logger.warning("Gemini response missing relevance_score: %s", response.text[:200])
             return None
 
-        # Clamp score to 0-100
+        # Clamp scores to 0-100
         result["relevance_score"] = max(0, min(100, int(result["relevance_score"])))
+        for key in ("lane_a_score", "lane_b_score"):
+            if key in result:
+                try:
+                    result[key] = max(0, min(100, int(result[key])))
+                except (TypeError, ValueError):
+                    result.pop(key)
+        if "lane_a_score" in result and "lane_b_score" in result:
+            result["relevance_score"] = max(result["lane_a_score"], result["lane_b_score"])
         result.setdefault("one_line_reason", "")
         result.setdefault("flags", [])
 
@@ -205,6 +321,9 @@ def score_jobs(jobs: list[dict], config: dict) -> None:
     """
     ai_config = config.get("ai_scoring", {})
 
+    # Lane tagging by keywords always runs, so jobs carry a lane even without Gemini.
+    assign_rule_lanes(jobs, config)
+
     # Check if AI scoring is enabled
     if not ai_config.get("enabled", True):
         logger.info("AI scoring disabled in config — using rule-based scores only")
@@ -250,6 +369,7 @@ def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: s
 
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel(model_name)
+    lanes = get_lanes(config)
 
     # Score jobs (up to max_calls)
     scored_count = 0
@@ -262,7 +382,7 @@ def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: s
                         max_calls, len(jobs) - scored_count)
             break
 
-        prompt = _build_prompt(job)
+        prompt = _build_prompt(job, lanes)
         result = _call_gemini(model, prompt, timeout=timeout)
 
         if result is None:
@@ -275,6 +395,8 @@ def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: s
         job["ai_score"] = ai_score
         job["ai_reason"] = result["one_line_reason"]
         job["ai_flags"] = result["flags"]
+        if "lane_a_score" in result and "lane_b_score" in result:
+            _set_lane(job, {"A": result["lane_a_score"], "B": result["lane_b_score"]}, lanes, "ai_lane_scores")
 
         # Blend scores
         rule_score = job.get("relevance_score", 50.0)

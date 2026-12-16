@@ -18,7 +18,7 @@ returning normalized job records:
 from .remoteok import fetch as fetch_remoteok
 from .weworkremotely import fetch as fetch_weworkremotely
 from .wellfound import fetch as fetch_wellfound
-from .naukri import fetch as fetch_naukri
+from .naukri_email import fetch as fetch_naukri_email
 from .indeed import fetch as fetch_indeed
 from .iimjobs import fetch as fetch_iimjobs
 from .company_careers import fetch as fetch_company_careers
@@ -29,7 +29,7 @@ __all__ = [
     "fetch_remoteok",
     "fetch_weworkremotely",
     "fetch_wellfound",
-    "fetch_naukri",
+    "fetch_naukri_email",
     "fetch_indeed",
     "fetch_iimjobs",
     "fetch_company_careers",

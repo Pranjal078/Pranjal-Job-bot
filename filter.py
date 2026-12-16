@@ -133,13 +133,34 @@ def _matches_excluded(title: str, excluded: list[str]) -> bool:
     return False
 
 
-def _matches_location(location: str, target_locations: list[str]) -> bool:
+def _matches_location(location: str, target_locations: list[str],
+                      remote_countries: list[str] | None = None) -> bool:
     """
     Case-insensitive substring match against any target location term.
-    'Remote' in location OR location matches an India/Germany term.
+
+    If `remote_countries` is given, a remote listing also passes when its
+    location names one of those countries (e.g. "Remote, India"), while a
+    remote listing elsewhere ("Remote - US") or a bare "Remote" does not.
     """
     loc_lower = location.lower()
-    return any(tl.lower() in loc_lower for tl in target_locations)
+    if any(tl.lower() in loc_lower for tl in target_locations):
+        return True
+    if remote_countries and re.search(r"\b(?:remote|work from home|wfh)\b", loc_lower):
+        return any(re.search(r"\b" + re.escape(c.lower()) + r"\b", loc_lower) for c in remote_countries)
+    return False
+
+
+def experience_range(filters: dict) -> tuple[int, int]:
+    """
+    Return the (min, max) years band from the filters config.
+
+    Uses experience_min_years / experience_max_years when set; otherwise
+    falls back to target_experience_years ± 1 (the original ~3 YOE behaviour).
+    """
+    target = filters.get("target_experience_years", 3)
+    lo = filters.get("experience_min_years", target - 1)
+    hi = filters.get("experience_max_years", target + 1)
+    return int(lo), int(hi)
 
 
 def _parse_comp_inr_lpa(comp_str: str | None) -> float | None:
@@ -182,15 +203,29 @@ def _parse_comp_inr_lpa(comp_str: str | None) -> float | None:
     return None
 
 
-def _check_experience(title: str, text: str, target_years: int = 3) -> bool:
+_YRS = r"(?:years?|yrs?)"
+_EXP_RANGE_RE = re.compile(r"\b(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*" + _YRS + r"\b")
+_EXP_PLUS_RE = re.compile(r"\b(\d{1,2})\s*\+\s*" + _YRS + r"\b")
+_EXP_MIN_RE = re.compile(r"\b(?:minimum|min\.?|at least)\s+(?:of\s+)?(\d{1,2})\s*\+?\s*" + _YRS + r"\b")
+
+
+def _check_experience(title: str, text: str, target_years: int = 3,
+                      min_years: int | None = None, max_years: int | None = None) -> bool:
     """
-    Check if role satisfies target experience requirement (~3 years experience).
-    Filters out:
-      - Explicit senior experience: minimum >= 5 years (e.g. 5+ years, 6-10 years, minimum 5 years)
-      - Explicit junior/entry-level: 0-1 year, fresher, intern, trainee
+    Check if a role fits the candidate's experience band.
+
+    The band is [min_years, max_years]; if not given it defaults to
+    [target_years - 1, target_years + 1]. Filters out:
+      - Requirements whose minimum is above the band (e.g. "6+ years", "7-10 years", "minimum 8 years")
+      - Ranges capped below the band (e.g. "0-1 years" for a 2-5 band)
+      - Explicit junior/entry-level cues: 0-1 / 0-2 years, fresher, intern, trainee
       - Senior leadership title cues: Lead, Principal, Architect, Manager, Director, VP, Partner, Staff
-      - Junior title cues: Intern, Fresher, Trainee, Junior, Jr.
     """
+    if min_years is None:
+        min_years = target_years - 1
+    if max_years is None:
+        max_years = target_years + 1
+
     combined = f"{title} {text}".lower()
 
     # 1. Reject Junior / Entry-level in title or text
@@ -213,20 +248,17 @@ def _check_experience(title: str, text: str, target_years: int = 3) -> bool:
         if re.search(pat, combined):
             return False
 
-    # 2. Reject Senior Experience Requirements (Minimum YOE >= 5 years)
-    reject_senior_patterns = [
-        # Explicit 5+, 6+, 7+, 8+, 10+, 12+, 15+ years
-        r"\b(?:5|6|7|8|9|10|11|12|15|20)\s*\+\s*(?:years?|yrs?)\b",
-        # Minimum / At least 5, 6, 7, 8, 10, 12, 15 years
-        r"\b(?:minimum|min|at least)\s+(?:of\s+)?(?:5|6|7|8|9|10|11|12|15)\s*(?:\+)?\s*(?:years?|yrs?)\b",
-        # Ranges where minimum >= 5 (e.g. "5-8 years", "6 to 9 years", "7 - 10 yrs")
-        r"\b(?:5|6|7|8|9|10)\s*(?:-|to)\s*\d+\s*(?:years?|yrs?)\b",
-        # Explicit mentions like "5+ years of experience", "6+ years of relevant experience"
-        r"\b(?:5|6|7|8|9|10)\s*\+\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)\b",
-    ]
-    for pat in reject_senior_patterns:
-        if re.search(pat, combined):
+    # 2. Reject requirements outside the experience band
+    for m in _EXP_RANGE_RE.finditer(combined):
+        low, high = int(m.group(1)), int(m.group(2))
+        if low > high:
+            continue
+        if low > max_years or high < min_years:
             return False
+    for pat in (_EXP_PLUS_RE, _EXP_MIN_RE):
+        for m in pat.finditer(combined):
+            if int(m.group(1)) > max_years:
+                return False
 
     # 3. Reject Senior Leadership Title Cues
     title_lower = title.lower()
@@ -380,8 +412,8 @@ def is_url_live(url: str, timeout: int = 6) -> bool:
 def score_relevance(job: dict, config: dict) -> float:
     """
     Score a job listing (0-100) based on user profile fit:
-      - 3 YOE
-      - Business Analyst, Product Analyst, Analytics Consultant, FinOps Analyst
+      - Configured experience band (default 2-4 YOE; config.yaml sets 2-5)
+      - Business Analyst, AI Consultant, Product Analyst, Analytics Consultant, FinOps Analyst
       - Banking / FinOps / Consulting background
       - Target companies list (company_targets)
       - ₹10 LPA+ comp floor
@@ -409,6 +441,11 @@ def score_relevance(job: dict, config: dict) -> float:
         "data consultant",
         "bi consultant",
         "business intelligence consultant",
+        "ai consultant",
+        "genai consultant",
+        "gen ai consultant",
+        "ai solutions analyst",
+        "ai business analyst",
     ]
     tier2_titles = [
         "data analyst",
@@ -424,13 +461,17 @@ def score_relevance(job: dict, config: dict) -> float:
     elif "analyst" in title or "consultant" in title:
         score += 10.0
 
-    # 2. Seniority & Experience Fit (~3 YOE target) (Max 25 pts)
-    yoe_2_4 = re.search(r"\b(?:2|3|4)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
+    # 2. Seniority & Experience Fit (configured band, default 2-4 YOE) (Max 25 pts)
+    min_y, max_y = experience_range(config.get("filters", {}))
+    in_band = "|".join(str(y) for y in range(max(min_y, 0), max_y + 1)) or "3"
+    above_band = "|".join(str(y) for y in range(max_y + 1, 16))
+    below_band = "|".join(str(y) for y in range(0, max(min_y, 0))) or "0"
+    yoe_in_band = re.search(r"\b(?:" + in_band + r")\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
     title_mid = re.search(r"\b(?:ii|2|associate|senior analyst|consultant ii)\b", title)
-    yoe_senior = re.search(r"\b(?:5|6|7|8|9|10)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
-    yoe_entry = re.search(r"\b(?:0|1)\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
+    yoe_senior = re.search(r"\b(?:" + above_band + r")\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
+    yoe_entry = re.search(r"\b(?:" + below_band + r")\s*(?:-|to|\+)?\s*(?:years?|yrs?)\b", combined)
 
-    if yoe_2_4 or title_mid:
+    if yoe_in_band or title_mid:
         score += 25.0
     elif yoe_senior or yoe_entry:
         score += 5.0
@@ -507,9 +548,11 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
     title_keywords = filters.get("title_keywords", [])
     exclude_keywords = filters.get("exclude_title_keywords", [])
     target_locations = filters.get("locations", [])
+    remote_countries = filters.get("remote_countries", [])
     visa_keywords = filters.get("visa_keywords", [])
     max_age_days = filters.get("max_age_days", 7)
     target_exp_years = filters.get("target_experience_years", 3)
+    exp_min, exp_max = experience_range(filters)
     comp_floor_lpa = filters.get("comp_floor_lpa")
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
@@ -551,15 +594,15 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
             stats["excluded_title"] += 1
             continue
 
-        # 3. Experience filter (~3 years experience)
+        # 3. Experience filter (configured years band)
         desc = job.get("description", "")
-        if not _check_experience(title, desc, target_years=target_exp_years):
+        if not _check_experience(title, desc, target_years=target_exp_years, min_years=exp_min, max_years=exp_max):
             stats["experience_miss"] += 1
             continue
 
         # 4. Location filter (if configured)
         location = (job.get("location") or "").strip()
-        if target_locations and not _matches_location(location, target_locations):
+        if target_locations and not _matches_location(location, target_locations, remote_countries):
             stats["location_miss"] += 1
             continue
 
@@ -593,7 +636,7 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
             # Secondary checks on live page body text
             if body_text:
                 # Experience check on live page body
-                if not _check_experience(title, body_text, target_years=target_exp_years):
+                if not _check_experience(title, body_text, target_years=target_exp_years, min_years=exp_min, max_years=exp_max):
                     stats["experience_miss"] += 1
                     continue
 

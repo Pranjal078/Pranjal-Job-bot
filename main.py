@@ -9,6 +9,7 @@ Usage:
     python main.py --dry-run               # Fetch + filter, print digest, no notify
     python main.py --source remoteok       # Test a single source only
     python main.py --stats                 # Show store stats and recent runs
+    python main.py --applications-only     # Only log application confirmation mails to the sheet
     python main.py --config path/to/config.yaml  # Use custom config file
 """
 
@@ -60,7 +61,7 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
         fetch_remoteok,
         fetch_weworkremotely,
         fetch_wellfound,
-        fetch_naukri,
+        fetch_naukri_email,
         fetch_indeed,
         fetch_iimjobs,
         fetch_company_careers,
@@ -76,7 +77,9 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
         "weworkremotely": (fetch_weworkremotely,   sources_config.get("weworkremotely", True)),
         "gulf":           (fetch_gulf,             sources_config.get("gulf", False)),
         "wellfound":      (fetch_wellfound,        sources_config.get("wellfound", False)),
-        "naukri":         (fetch_naukri,           sources_config.get("naukri", True)),
+        # Naukri is read from job-alert / recruiter emails only. The old fetcher that
+        # called Naukri's internal search API was removed (against Naukri's terms).
+        "naukri_email":   (fetch_naukri_email,     sources_config.get("naukri_email", True)),
         "indeed":         (fetch_indeed,           sources_config.get("indeed", True)),
         "iimjobs":        (fetch_iimjobs,          sources_config.get("iimjobs", True)),
         "company_careers":(fetch_company_careers,  sources_config.get("company_careers", True)),
@@ -148,6 +151,12 @@ def run(config: dict, dry_run: bool = False, only_source: str | None = None, lim
         elif dry_run:
             logger.info("=== STEP 4: DRY RUN — skipping DB write ===")
 
+        # ── 4b. Application confirmations → pipeline sheet ─────────────────
+        if not only_source:
+            logger.info("=== STEP 4b: Logging application confirmations ===")
+            from applications import log_applications
+            log_applications(config, dry_run=dry_run)
+
         # ── 5. Log run ──────────────────────────────────────────────────────
         if not dry_run:
             store.log_run(
@@ -201,6 +210,7 @@ Examples:
   python main.py --source remoteok         # Test RemoteOK fetcher only
   python main.py --source company_careers  # Test company career pages
   python main.py --stats                   # Show DB stats and run history
+  python main.py --applications-only --dry-run  # Preview application rows for the sheet
         """,
     )
     parser.add_argument(
@@ -212,7 +222,8 @@ Examples:
     )
     parser.add_argument(
         "--source", metavar="SOURCE",
-        choices=["remoteok", "weworkremotely", "wellfound", "naukri", "company_careers", "linkedin_email"],
+        choices=["remoteok", "weworkremotely", "wellfound", "naukri_email", "indeed", "iimjobs",
+                 "company_careers", "linkedin_email"],
         help="Run only this source (for testing)"
     )
     parser.add_argument(
@@ -221,6 +232,11 @@ Examples:
     )
     parser.add_argument(
         "--stats", action="store_true", help="Show store statistics and recent run history"
+    )
+    parser.add_argument(
+        "--applications-only", action="store_true",
+        help="Only log application confirmation mails to the JOB_PIPELINE_SHEET_ID sheet "
+             "(combine with --dry-run to print them instead)"
     )
     args = parser.parse_args()
 
@@ -238,6 +254,12 @@ Examples:
 
     if args.stats:
         show_stats(config)
+        return
+
+    if args.applications_only:
+        from applications import log_applications
+        count = log_applications(config, dry_run=args.dry_run)
+        logger.info("Done. %d application row(s) %s.", count, "found" if args.dry_run else "appended")
         return
 
     logger.info("Starting Job Search Alert Bot (dry_run=%s, source=%s, limit=%s)", args.dry_run, args.source, args.limit)

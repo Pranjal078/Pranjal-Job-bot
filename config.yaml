@@ -9,7 +9,8 @@ sources:
   weworkremotely: true
   gulf: false             # Set false (abroad roles will be handled by a separate bot)
   wellfound: false        # Stub — API unavailable; set true when/if it returns
-  naukri: true            # Public unauthenticated search
+  naukri_email: true      # Naukri job-alert + recruiter emails via Gmail API (see README).
+                          # The old Naukri internal-search-API fetcher was removed (against Naukri's terms).
   indeed: true            # Public India RSS feed
   iimjobs: true           # Public analytics & consulting RSS/search
   company_careers: true
@@ -23,13 +24,17 @@ sources:
 #   SmartRecruiters: visa, freshworks, wns, swiggy, phonepe
 #   Greenhouse: razorpay
 #   Workable: tiger
+#   Eightfold: hsbc
 #
 # Skipped (no public unauthenticated search API):
-#   HSBC (Eightfold/SuccessFactors), Standard Chartered (Taleo), Goldman Sachs (SSO),
+#   Standard Chartered (Taleo), Goldman Sachs (SSO),
 #   LatentView (WordPress forms), ZS Associates (Jibe), Mu Sigma (email),
 #   EXL Service (DNS/no unauth API), Flipkart/Myntra/Meesho/CRED (closed apps), Zomato (referral only)
 company_targets:
   # Priority 1: Banks / Global Financial Services
+  - name: HSBC
+    type: hsbc            # Eightfold careers API (portal.careers.hsbc.com)
+    enabled: true
   - name: Wells Fargo
     type: wells_fargo
     enabled: true
@@ -139,28 +144,32 @@ filters:
     - IT Consultant
     - FinOps Analyst
     - Data Analyst
+    # AI roles (Lane A)
+    - AI Consultant           # also matches "GenAI Consultant" / "Gen AI Consultant"
+    - GenAI Consultant
+    - AI Solutions Analyst
+    - AI Business Analyst
 
-  # Location filter — focused strictly on India locations and Remote
+  # Location filter — Gurugram / Delhi NCR, Bengaluru, and Remote (India only).
+  # A listing passes if its location contains one of these (case-insensitive).
   locations:
-    - Remote
-    - remote
-    - India
-    - Gurgaon
     - Gurugram
+    - Gurgaon
+    - Delhi            # also matches "New Delhi" / "Delhi NCR"
     - NCR
-    - New Delhi
-    - Delhi
-    - Mumbai
-    - Bangalore
+    - Noida            # part of Delhi NCR
     - Bengaluru
-    - Hyderabad
-    - Pune
-    - Chennai
-    - Noida
-    - Kolkata
+    - Bangalore
 
-  # Target experience level in years (~3 years experience)
-  target_experience_years: 3
+  # Remote roles pass only if the location also names one of these countries,
+  # e.g. "Remote, India" passes, "Remote - US" and a bare "Remote" do not.
+  remote_countries:
+    - India
+
+  # Experience band in years. Listings asking for more than the max
+  # (e.g. "6+ years", "7-10 years") or capped below the min (e.g. "0-1 years") are dropped.
+  experience_min_years: 2
+  experience_max_years: 5
 
   # Compensation floor — flag (not exclude) if listed comp >= this value (in INR LPA equivalent)
   # Set to null to disable comp flagging
@@ -249,6 +258,32 @@ notification:
     from_addr: ""               # e.g. yourname@gmail.com
     to_addr: ""                 # where to send the digest
 
+# --------------- RESUME LANES ---------------
+# Each job is scored against both resume profiles and tagged with the lane
+# that fits better. Replace each `summary` with the highlights of that resume.
+resume_lanes:
+  A:
+    name: AI for FinOps / AI consulting
+    summary: >-
+      Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst,
+      AI Business Analyst, and AI consulting work applied to cloud cost (FinOps)
+      and finance. Relevant background: technology consulting at Deloitte India
+      (digital transformation, process automation, IT strategy), Cloud FinOps
+      on AWS and GCP, SQL, Python, Power BI, Tableau, stakeholder management.
+    keywords: [ai, genai, gen ai, generative ai, llm, machine learning, ml, artificial intelligence,
+               agentic, copilot, prompt, nlp, ai solutions, ai consultant, data science, automation]
+  B:
+    name: FinOps and cloud cost analyst
+    summary: >-
+      Target roles: FinOps Analyst, cloud cost analyst, Cloud Consultant,
+      cloud cost optimization and cloud financial management roles. Relevant
+      background: Cloud FinOps (AWS and GCP cost optimization) at Deloitte
+      India, cloud migration, data analytics and BI (SQL, Python, Power BI,
+      Tableau), banking and FMCG clients.
+    keywords: [finops, cloud cost, cost optimization, cost optimisation, cloud financial, billing,
+               chargeback, showback, savings plan, reserved instance, aws, gcp, azure, cloud economics,
+               cost analyst, cloud consultant, cloud spend, unit economics, forecasting]
+
 # --------------- AI SCORING (Gemini) ---------------
 ai_scoring:
   enabled: true
@@ -258,6 +293,16 @@ ai_scoring:
   score_blend:
     rule_weight: 0.4                 # Weight for existing rule-based score
     ai_weight: 0.6                   # Weight for Gemini AI score
+
+# --------------- APPLICATION TRACKING ---------------
+# Application confirmation emails ("Thank you for applying", "Your application
+# was sent to ...") are read from Gmail and appended to a Google Sheet.
+# The sheet ID comes from the JOB_PIPELINE_SHEET_ID secret / env var.
+application_tracking:
+  enabled: true
+  sheet_tab: Applications       # created with a header row if missing
+  lookback_days: 8
+  max_emails: 50
 
 # --------------- SCHEDULING ---------------
 schedule:
