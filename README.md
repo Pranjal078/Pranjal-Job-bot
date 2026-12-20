@@ -6,6 +6,29 @@ A daily-run bot that pulls fresh job listings from public APIs and feeds, dedupl
 
 ---
 
+## Dec 2026 upgrade: ranked digest
+
+- **Sources (most productive only):** LinkedIn, Naukri, iimjobs, Indeed and foundit are all read from
+  the job mails already in your Gmail (`fetch/linkedin_email.py`, `fetch/naukri_email.py`,
+  `fetch/board_emails.py`). The bot never opens those sites. Company career pages (Workday, Oracle,
+  SmartRecruiters, Greenhouse, Workable, Eightfold/HSBC) are queried directly. RemoteOK and
+  WeWorkRemotely stay as a remote side lane. The dead Indeed and iimjobs RSS fetchers were removed.
+- **Experience guardrail (`experience:` in config.yaml):** core = band inside 1-4 years (1-3, 2-4, 3+);
+  stretch = starts at 3 or below but runs past 4 (2-5, 3-6), sent in a capped "Stretch band" section;
+  dropped = starts below 1 or above 3 (0-2, 4-7, 5+); no band stated = kept with a 10-point penalty.
+- **Location priority (`location_priority:`):** Bengaluru pinned first; Delhi NCR, Hyderabad, Pune,
+  Mumbai, Chennai and Remote (India) weighted by how many passing jobs each city had in the last 28 days.
+- **JD matching (`score.py`):** Gemini splits each job description into must-haves and matches them
+  against an evidence-tagged profile ([WORK] / [PROJECT] / [LEARNING]). It returns coverage, met and
+  missing must-haves, one honest gap and which resume to send. Put your full profile in the
+  `PROFILE_EVIDENCE` secret; the public default in `score.py` is deliberately generic.
+- **Ranking (`rank.py`):** 0.40 fit + 0.20 coverage + 0.15 location + 0.10 target company or recruiter
+  invite + 0.10 apply path + 0.05 freshness. Digest sections: 🎯 Apply today (75+), 👀 Worth a look
+  (60+), 🧗 Stretch band. Lower scores are not sent. If AI scoring is unavailable, thresholds drop by 10.
+- **Schedule:** twice daily, 08:13 and 18:13 IST.
+- **Alerts to create yourself** (the bot only reads what arrives): iimjobs, Indeed and foundit saved
+  searches for your lane titles in Bengaluru first, then Delhi NCR, Hyderabad and Pune.
+
 ## What It Does
 
 Every day (configurable cron), the bot:

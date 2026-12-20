@@ -1,6 +1,6 @@
 """
-tests/test_targeting.py — AI titles, 2-5 year experience band, and the
-Gurugram/NCR + Bengaluru + Remote-India-only location rules from config.yaml.
+tests/test_targeting.py — AI titles, the 1-4 year experience rule, and the
+six-metro + Remote-India location rules from config.yaml.
 """
 
 from datetime import datetime, timezone
@@ -37,13 +37,15 @@ class TestConfigValues:
             assert t in titles
 
     def test_experience_band(self, config):
-        assert experience_range(config["filters"]) == (2, 5)
+        assert experience_range(config["filters"]) == (1, 4)
+        assert config["experience"]["core_range"] == [1, 4]
 
     def test_locations_only_target_cities(self, config):
         locs = [l.lower() for l in config["filters"]["locations"]]
-        for dropped in ("mumbai", "hyderabad", "pune", "chennai", "kolkata", "india", "remote"):
+        for dropped in ("kolkata", "india", "remote"):
             assert dropped not in locs
-        for kept in ("gurugram", "delhi", "ncr", "bengaluru", "bangalore"):
+        for kept in ("gurugram", "delhi", "ncr", "bengaluru", "bangalore", "mumbai", "hyderabad",
+                     "pune", "chennai"):
             assert kept in locs
         assert config["filters"]["remote_countries"] == ["India"]
 
@@ -56,13 +58,14 @@ class TestLocation:
     @pytest.mark.parametrize("loc", [
         "Gurugram, Haryana, India", "Gurgaon", "New Delhi", "Delhi NCR", "Noida, Uttar Pradesh",
         "Bengaluru, Karnataka", "Bangalore", "Remote, India", "India (Remote)", "Remote - IN, India",
+        "Mumbai, Maharashtra", "Hyderabad", "Pune", "Chennai",
     ])
     def test_accepted(self, config, loc):
         f = config["filters"]
         assert _matches_location(loc, f["locations"], f["remote_countries"])
 
     @pytest.mark.parametrize("loc", [
-        "Mumbai, Maharashtra", "Hyderabad", "Pune", "Chennai", "Kolkata", "India",
+        "Kolkata", "India",
         "Remote", "Remote - US", "Remote, Germany", "Worldwide", "Not specified",
     ])
     def test_rejected(self, config, loc):
@@ -105,10 +108,12 @@ class TestExperienceBand:
         assert _check_experience("Technical Consultant", "Requires 2-4 years experience.")
 
     def test_apply_filters_uses_config_band(self, config):
-        ok = _job(description="5+ years of experience in GenAI")
-        too_senior = _job(title="AI Business Analyst", description="7+ years of experience")
-        passed = apply_filters([ok, too_senior], config, seen_hashes=set(), check_live_urls=False)
-        assert [j["title"] for j in passed] == ["AI Consultant"]
+        core = _job(description="2-4 years of experience in GenAI")
+        stretch = _job(title="GenAI Consultant", description="3-6 years of experience")
+        too_senior = _job(title="AI Business Analyst", description="5+ years of experience")
+        fresher = _job(title="AI Solutions Analyst", description="0-2 years experience")
+        passed = apply_filters([core, stretch, too_senior, fresher], config, seen_hashes=set(), check_live_urls=False)
+        assert {j["title"]: j["exp_bucket"] for j in passed} == {"AI Consultant": "core", "GenAI Consultant": "stretch"}
 
 
 class TestApplyFiltersTargets:
@@ -120,14 +125,21 @@ class TestApplyFiltersTargets:
 
     def test_dropped_cities_and_foreign_remote_filtered(self, config):
         jobs = [
-            _job(location="Mumbai"),
+            _job(location="Kolkata"),
             _job(location="Hyderabad, India"),
             _job(location="Remote - US"),
             _job(location="Remote, India"),
             _job(location="Bengaluru"),
         ]
         passed = apply_filters(jobs, config, seen_hashes=set(), check_live_urls=False)
-        assert sorted(j["location"] for j in passed) == ["Bengaluru", "Remote, India"]
+        assert sorted(j["location"] for j in passed) == ["Bengaluru", "Hyderabad, India", "Remote, India"]
+
+    def test_location_weights_put_bengaluru_first(self, config):
+        jobs = [_job(location="Pune"), _job(location="Bengaluru"), _job(location="Gurugram")]
+        passed = apply_filters(jobs, config, seen_hashes=set(), check_live_urls=False)
+        weights = {j["city"]: j["location_weight"] for j in passed}
+        assert weights["Bengaluru"] == 1.0
+        assert weights["Bengaluru"] > weights["Delhi NCR"] > weights["Pune"]
 
     def test_ai_titles_are_tier1_in_rule_score(self, config):
         job = _job(title="AI Solutions Analyst", description="3-5 years experience")

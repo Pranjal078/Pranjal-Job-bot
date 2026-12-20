@@ -2,7 +2,9 @@ name: Daily Job Alert
 
 on:
   schedule:
-    - cron: '0 6 * * *'
+    # Twice daily (08:13 and 18:13 IST). Off the hour, since top-of-hour runs get delayed.
+    - cron: '43 2 * * *'
+    - cron: '43 12 * * *'
 
   workflow_dispatch:
     inputs:
@@ -26,6 +28,9 @@ on:
           - company_careers
           - linkedin_email
           - naukri_email
+          - iimjobs_email
+          - indeed_email
+          - foundit_email
       applications_only:
         description: 'Only log application confirmation mails to the pipeline sheet'
         required: false
@@ -80,6 +85,7 @@ jobs:
           JOB_PIPELINE_SHEET_ID: ${{ secrets.JOB_PIPELINE_SHEET_ID }}
           RESUME_LANE_A: ${{ secrets.RESUME_LANE_A }}
           RESUME_LANE_B: ${{ secrets.RESUME_LANE_B }}
+          PROFILE_EVIDENCE: ${{ secrets.PROFILE_EVIDENCE }}
           GMAIL_TOKEN_PATH: token.json
           GMAIL_CREDENTIALS_PATH: credentials.json
         run: |

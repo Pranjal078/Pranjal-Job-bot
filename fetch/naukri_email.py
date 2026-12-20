@@ -274,6 +274,8 @@ def _parse_invite(soup: BeautifulSoup, subject: str, message_id: str | None,
         "source": SOURCE_NAME,
         "comp_if_available": salary,
         "description": " | ".join(x for x in [exp, jd] if x)[:1500],
+        "experience": exp,
+        "recruiter_invite": True,
     }]
 
 

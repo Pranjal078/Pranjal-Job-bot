@@ -47,29 +47,32 @@ except (ImportError, OSError, TimeoutError) as _import_err:
 # ─────────────────────────────────────────────────────────────────────────────
 
 PROFILE_SUMMARY = """
-Candidate Profile (shared background for both resume lanes):
-- 3 years of experience as Technology Strategy & Transformation Analyst at Deloitte India
-- Client domains: Banking, Automotive, Electronics, FMCG
-- Technical skills: Cloud FinOps (AWS & GCP cost optimization), Cybersecurity assessments,
-  SQL, Python, Power BI, Tableau, data analytics, business intelligence
-- Consulting experience: Technology consulting, digital transformation, IT strategy,
-  cloud migration, process automation, stakeholder management
-- Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst, AI Business Analyst,
-  Business Analyst, Product Analyst, Analytics Consultant, Data Analyst,
-  FinOps Analyst, Technical Consultant, Technology Consultant, Solutions Consultant,
-  Implementation Consultant, Data Consultant, BI Consultant, Cloud Consultant
-- Seniority: roles asking for 2-5 years of experience. NOT looking for: entry-level/intern/fresher
-  roles, or senior roles (6+ YOE, Lead, Principal, Manager, Director, VP, Partner)
-- NOT looking for: Management Consulting, Strategy Consulting, Business Consulting,
-  HR/Legal/Tax/Audit Consulting
-- Location: Gurugram / Delhi NCR, Bengaluru, or Remote (India) only
-- Compensation floor: ₹10 LPA or equivalent
-- Target companies include: JPMorgan Chase, Wells Fargo, Mastercard, American Express,
-  Citi, HSBC, Barclays, Deutsche Bank, Goldman Sachs, Visa, PayPal, Standard Chartered,
-  Walmart, Target, Flipkart, Swiggy, PhonePe, Razorpay, Freshworks, Fractal Analytics,
-  Tiger Analytics, Genpact, WNS, EXL, PwC, Deloitte, Accenture, Capgemini, and similar
-  top-tier firms in banking, fintech, consulting, analytics, and tech.
+Candidate profile (evidence-tagged; never treat a skill as stronger than its tag):
+- ~3 years as Technology Strategy & Transformation Analyst at Deloitte India (ex-Deloitte, immediate joiner)
+- [WORK] Cloud FinOps on AWS and GCP: spend analysis, cost drivers, savings opportunities,
+  FinOps roadmap ownership, cost visibility / accountability / governance
+- [WORK] Enterprise SDLC governance platform: business requirements turned into user stories and workflows
+- [WORK] Technology governance, cybersecurity assessments, stakeholder management;
+  clients in banking, automotive, electronics and FMCG
+- [PROJECT] SQL (pizza sales analysis), Python (stock market analysis and visualisation),
+  FinOps cost-optimisation portfolio MVP with an AI-generated reporting layer
+- [LEARNING] Data science syllabus, LLM / RAG / agent basics, Power BI
+- No hands-on SQL or Python in a paid role: jobs that demand years of professional SQL/Python are a gap
+- Target lanes: AI Consultant, GenAI Consultant, AI Solutions Analyst, AI Business Analyst, FinOps Analyst
+  (Lane A); Data Analyst, Business Analyst, Analytics Consultant, Product Analyst (Lane B)
+- Experience band: roles asking 1-4 years fit best; 2-5 / 3-6 are a stretch; 5+ minimum is a mismatch
+- NOT looking for: management / strategy / HR / legal / tax / audit consulting, sales, recruiting
+- Location priority: Bengaluru first, then Delhi NCR, Hyderabad, Pune, Mumbai, Chennai, remote (India)
+- Priority companies: HSBC, Wells Fargo, American Express, JPMorgan Chase, Mastercard, Walmart Global Tech,
+  other GCCs, analytics consulting firms and funded product companies
 """.strip()
+
+PROFILE_ENV = "PROFILE_EVIDENCE"   # optional GitHub secret: replaces PROFILE_SUMMARY
+
+
+def profile_text() -> str:
+    """Evidence-tagged profile: the PROFILE_EVIDENCE secret if set, else PROFILE_SUMMARY."""
+    return (os.environ.get(PROFILE_ENV, "").strip() or PROFILE_SUMMARY)[:6000]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -111,6 +114,7 @@ DEFAULT_LANES: dict[str, dict] = {
 
 
 RESUME_ENV = {"A": "RESUME_LANE_A", "B": "RESUME_LANE_B"}
+RESUME_VARIANTS = ["HSBC", "Wells Fargo", "Mastercard", "Amex", "BDO", "General BA", "Lane A (AI / FinOps)"]
 MAX_RESUME_CHARS = 4000
 
 
@@ -197,8 +201,29 @@ RESPONSE_SCHEMA = {
             "items": {"type": "string"},
             "description": "List of concerns like 'entry-level despite title', 'requires domain I lack', 'senior role mismatch'",
         },
+        "must_haves_met": {
+            "type": "array", "items": {"type": "string"},
+            "description": "JD must-have requirements the candidate meets, each suffixed with (work), (project) or (learning)",
+        },
+        "must_haves_missing": {
+            "type": "array", "items": {"type": "string"},
+            "description": "JD must-have requirements the candidate does not meet",
+        },
+        "coverage": {
+            "type": "integer",
+            "description": "0-100 share of JD must-haves met, weighting work evidence 1.0, project 0.6, learning 0.3",
+        },
+        "honest_gap": {
+            "type": "string",
+            "description": "The single biggest gap to prepare for, in one short sentence ('' if none)",
+        },
+        "resume_variant": {
+            "type": "string",
+            "description": "Which resume to send: one of the listed variants",
+        },
     },
-    "required": ["lane_a_score", "lane_b_score", "relevance_score", "one_line_reason", "flags"],
+    "required": ["lane_a_score", "lane_b_score", "relevance_score", "one_line_reason", "flags",
+                 "must_haves_met", "must_haves_missing", "coverage", "honest_gap", "resume_variant"],
 }
 
 
@@ -212,11 +237,13 @@ def _build_prompt(job: dict, lanes: dict[str, dict] | None = None) -> str:
     description = job.get("description", "")
     comp = job.get("comp_if_available", "Not specified")
 
-    # Truncate description to ~1500 chars to control token usage
-    if len(description) > 1500:
-        description = description[:1500] + "..."
+    # Truncate description to control token usage
+    if len(description) > 4000:
+        description = description[:4000] + "..."
+    experience = job.get("experience") or job.get("exp_band") or "not stated"
+    variants = ", ".join(RESUME_VARIANTS)
 
-    return f"""{PROFILE_SUMMARY}
+    return f"""{profile_text()}
 
 The candidate applies with one of two resumes:
 ### Lane A ({lanes["A"]["name"]}) resume:
@@ -233,6 +260,7 @@ Job Listing to Score:
 - Location: {location}
 - Source: {source}
 - Compensation: {comp}
+- Experience asked: {experience}
 - Description: {description}
 
 ---
@@ -244,8 +272,16 @@ Score this job listing for the candidate above, once per resume lane. Return a J
 4. one_line_reason: One concise sentence explaining the score and which lane fits better.
 5. flags: List any concerns (empty list if none). Examples: "entry-level despite title", "requires 5+ years", "management consulting not technical", "domain mismatch".
 
+6. must_haves_met / must_haves_missing: split the job's must-have requirements (skills, tools, years,
+   domain) and match each against the profile tags. Suffix each met item with (work), (project) or
+   (learning). Never count a [PROJECT] or [LEARNING] skill as professional experience.
+7. coverage (0-100): weighted share of must-haves met (work 1.0, project 0.6, learning 0.3).
+   If the description is too short to list requirements, judge from title and company and stay below 70.
+8. honest_gap: the biggest gap to prepare for, in one short sentence.
+9. resume_variant: one of {variants}. Use a company-specific variant only for that company.
+
 Scoring guidelines:
-- 80-100: Excellent match — right title, right seniority (2-5 years), target company or domain, Gurugram/NCR/Bengaluru/remote-India location
+- 80-100: Excellent match — right title, right seniority (1-4 years), target company or domain, India metro or remote-India location
 - 60-79: Good match — mostly aligned but minor gaps (e.g. slightly different title, unknown company)
 - 40-59: Partial match — some relevant elements but significant gaps
 - 0-39: Poor match — wrong seniority, wrong domain, wrong location, or mismatched role type
@@ -397,6 +433,9 @@ def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: s
     total_prompt_tokens = 0
     total_completion_tokens = 0
 
+    # Spend the AI budget on the most promising jobs first: rule score plus location priority.
+    jobs.sort(key=lambda j: j.get("relevance_score", 0.0) + 30 * j.get("location_weight", 0.0), reverse=True)
+
     for job in jobs:
         if scored_count >= max_calls:
             logger.info("Reached max LLM calls cap (%d) — remaining %d jobs keep rule-based scores",
@@ -416,6 +455,11 @@ def _score_jobs_impl(jobs: list[dict], config: dict, ai_config: dict, api_key: s
         job["ai_score"] = ai_score
         job["ai_reason"] = result["one_line_reason"]
         job["ai_flags"] = result["flags"]
+        for key in ("must_haves_met", "must_haves_missing", "honest_gap", "resume_variant"):
+            if result.get(key):
+                job[key] = result[key]
+        if isinstance(result.get("coverage"), (int, float)):
+            job["coverage"] = max(0, min(100, int(result["coverage"])))
         if "lane_a_score" in result and "lane_b_score" in result:
             _set_lane(job, {"A": result["lane_a_score"], "B": result["lane_b_score"]}, lanes, "ai_lane_scores")
 

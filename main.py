@@ -62,8 +62,9 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
         fetch_weworkremotely,
         fetch_wellfound,
         fetch_naukri_email,
-        fetch_indeed,
-        fetch_iimjobs,
+        fetch_iimjobs_email,
+        fetch_indeed_email,
+        fetch_foundit_email,
         fetch_company_careers,
         fetch_linkedin_email,
         fetch_gulf,
@@ -80,13 +81,16 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
         # Naukri is read from job-alert / recruiter emails only. The old fetcher that
         # called Naukri's internal search API was removed (against Naukri's terms).
         "naukri_email":   (fetch_naukri_email,     sources_config.get("naukri_email", True)),
-        "indeed":         (fetch_indeed,           sources_config.get("indeed", True)),
-        "iimjobs":        (fetch_iimjobs,          sources_config.get("iimjobs", True)),
+        # iimjobs, Indeed and foundit are read from their job mails in Gmail (their RSS feeds are gone).
+        "iimjobs_email":  (fetch_iimjobs_email,    sources_config.get("iimjobs_email", True)),
+        "indeed_email":   (fetch_indeed_email,     sources_config.get("indeed_email", True)),
+        "foundit_email":  (fetch_foundit_email,    sources_config.get("foundit_email", True)),
         "company_careers":(fetch_company_careers,  sources_config.get("company_careers", True)),
         "linkedin_email": (fetch_linkedin_email,   sources_config.get("linkedin_email", True)),
     }
 
     all_jobs = []
+    per_source: dict[str, int] = {}
     for source_name, (fetcher_fn, enabled) in source_map.items():
         if only_source and source_name != only_source:
             continue
@@ -96,9 +100,12 @@ def run_fetchers(config: dict, only_source: str | None = None) -> list[dict]:
         try:
             jobs = fetcher_fn(config)
             all_jobs.extend(jobs)
+            per_source[source_name] = len(jobs)
         except Exception as e:
             logger.error("Source '%s' crashed: %s", source_name, e, exc_info=True)
+            per_source[source_name] = -1
 
+    logger.info("Per-source raw counts (-1 = crashed): %s", per_source)
     return all_jobs
 
 
@@ -124,6 +131,9 @@ def run(config: dict, dry_run: bool = False, only_source: str | None = None, lim
         # ── 2. Filter + Dedup ───────────────────────────────────────────────
         logger.info("=== STEP 2: Filtering and deduplication ===")
         seen_hashes = store.get_seen_hashes()
+        # Location priority: Bengaluru pinned, others by availability from the last 28 days.
+        from locations import recompute_weights
+        config["_location_weights"] = recompute_weights(db_path, config)
         logger.info("Known seen jobs in DB: %d", len(seen_hashes))
         check_live = config.get("filters", {}).get("check_live_urls", True)
         new_jobs = apply_filters(raw_jobs, config, seen_hashes, check_live_urls=check_live)
@@ -134,20 +144,26 @@ def run(config: dict, dry_run: bool = False, only_source: str | None = None, lim
         from score import score_jobs
         score_jobs(new_jobs, config)
 
-        if limit and len(new_jobs) > limit:
-            logger.info("Limiting notifications to top %d jobs (out of %d)", limit, len(new_jobs))
-            jobs_to_notify = new_jobs[:limit]
+        # ── 2c. Final ranking + buckets (apply today / worth a look / stretch) ──
+        from rank import rank_jobs
+        ranked = rank_jobs(new_jobs, config)
+
+        if limit and len(ranked) > limit:
+            logger.info("Limiting notifications to top %d jobs (out of %d)", limit, len(ranked))
+            jobs_to_notify = ranked[:limit]
         else:
-            jobs_to_notify = new_jobs
+            jobs_to_notify = ranked
 
         # ── 3. Notify ───────────────────────────────────────────────────────
         logger.info("=== STEP 3: Sending digest ===")
         notified = notify(jobs_to_notify, config, dry_run=dry_run)
 
         # ── 4. Store ─────────────────────────────────────────────────────────
-        if not dry_run and jobs_to_notify:
-            logger.info("=== STEP 4: Marking %d jobs as seen ===", len(jobs_to_notify))
-            store.mark_seen(jobs_to_notify)
+        if not dry_run and new_jobs:
+            # All guardrail-passed jobs are marked seen (hidden low scorers too, so they
+            # don't come back); their cities feed the weekly location weights.
+            logger.info("=== STEP 4: Marking %d jobs as seen (%d sent) ===", len(new_jobs), len(jobs_to_notify))
+            store.mark_seen(new_jobs)
         elif dry_run:
             logger.info("=== STEP 4: DRY RUN — skipping DB write ===")
 
@@ -222,8 +238,8 @@ Examples:
     )
     parser.add_argument(
         "--source", metavar="SOURCE",
-        choices=["remoteok", "weworkremotely", "wellfound", "naukri_email", "indeed", "iimjobs",
-                 "company_careers", "linkedin_email"],
+        choices=["remoteok", "weworkremotely", "naukri_email", "iimjobs_email", "indeed_email",
+                 "foundit_email", "company_careers", "linkedin_email"],
         help="Run only this source (for testing)"
     )
     parser.add_argument(

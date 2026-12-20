@@ -13,6 +13,11 @@ Filtering pipeline (in order):
 import hashlib
 import logging
 import re
+
+from experience import band_label, job_band
+from experience import classify as classify_band
+from experience import settings as exp_settings
+from locations import configured_weights, location_weight
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from dateutil import parser as dateparser
@@ -554,6 +559,9 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
     target_exp_years = filters.get("target_experience_years", 3)
     exp_min, exp_max = experience_range(filters)
     comp_floor_lpa = filters.get("comp_floor_lpa")
+    exp_rule = exp_settings(config) if config.get("experience") else None
+    loc_weights = config.get("_location_weights") or configured_weights(config)
+    loc_pinned = (config.get("location_priority") or {}).get("pinned", "Bengaluru")
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
 
@@ -594,9 +602,17 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
             stats["excluded_title"] += 1
             continue
 
-        # 3. Experience filter (configured years band)
+        # 3. Experience filter. With an `experience:` block in config the band rule from
+        #    experience.py decides (core / stretch / unknown pass, drop fails); the title
+        #    cue checks (intern, lead, director, ...) always apply.
         desc = job.get("description", "")
-        if not _check_experience(title, desc, target_years=target_exp_years, min_years=exp_min, max_years=exp_max):
+        if exp_rule is not None:
+            band = job_band(job)
+            bucket = classify_band(band, exp_rule)
+            if bucket == "drop" or not _check_experience(title, "", min_years=0, max_years=99):
+                stats["experience_miss"] += 1
+                continue
+        elif not _check_experience(title, desc, target_years=target_exp_years, min_years=exp_min, max_years=exp_max):
             stats["experience_miss"] += 1
             continue
 
@@ -635,8 +651,9 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
 
             # Secondary checks on live page body text
             if body_text:
-                # Experience check on live page body
-                if not _check_experience(title, body_text, target_years=target_exp_years, min_years=exp_min, max_years=exp_max):
+                # Experience check on live page body (legacy band rule only; the
+                # experience.py rule reads the job's own band, not page boilerplate)
+                if exp_rule is None and not _check_experience(title, body_text, target_years=target_exp_years, min_years=exp_min, max_years=exp_max):
                     stats["experience_miss"] += 1
                     continue
 
@@ -652,6 +669,12 @@ def apply_filters(jobs: list[dict], config: dict, seen_hashes: set[str], check_l
         comp_lpa = _parse_comp_inr_lpa(comp_str)
         job = dict(job)  # shallow copy to avoid mutating original
         job["url_hash"] = h
+        if exp_rule is not None:
+            job["exp_band"] = band_label(band)
+            job["exp_bucket"] = bucket
+        weight, city = location_weight(location, loc_weights, loc_pinned)
+        job["location_weight"] = weight
+        job["city"] = city
         job["comp_flagged"] = bool(
             comp_floor_lpa and comp_lpa is not None and comp_lpa >= comp_floor_lpa
         )

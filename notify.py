@@ -91,8 +91,30 @@ def _format_job_html(job: dict) -> str:
         f'• {highlight_badge}{visa_badge}<b><a href="{url}">{title}</a></b> @ {company}\n'
         f'  📍 {location}  {flagged}💰 {comp_str}  📅 {posted}\n'
         + (f'  🎯 {_escape_html(lane_label(job))}\n' if lane_label(job) else "")
+        + (f'  {_escape_html(_match_line(job))}\n' if _match_line(job) else "")
         + (f'  🤖 {_escape_html(job["ai_reason"])}\n' if job.get("ai_reason") else "")
+        + (f'  ⚠️ Gap: {_escape_html(job["honest_gap"])}\n' if job.get("honest_gap") else "")
     )
+
+
+def _match_line(job: dict) -> str:
+    """'📊 82 · Bengaluru · 2-4 yrs · ★ target · 📄 HSBC resume' — empty for unranked jobs."""
+    if "final_score" not in job:
+        return ""
+    parts = [f"📊 {job['final_score']:.0f}"]
+    if job.get("city"):
+        parts.append(job["city"])
+    if job.get("exp_band"):
+        parts.append(job["exp_band"])
+    if job.get("recruiter_invite"):
+        parts.append("✉️ recruiter invite")
+    elif job.get("target_company"):
+        parts.append("★ target")
+    if job.get("resume_variant"):
+        parts.append(f"📄 {job['resume_variant']} resume")
+    if job.get("source"):
+        parts.append(f"via {job['source']}")
+    return " · ".join(parts)
 
 
 def _format_job_plain(job: dict) -> str:
@@ -115,7 +137,15 @@ def _format_job_plain(job: dict) -> str:
     )
 
 
-def _build_messages_for_group(jobs: list[dict], group_title: str, group_icon: str, max_per_msg: int = 10) -> list[str]:
+BUCKETS = [
+    ("apply_today", "Apply today", "🎯"),
+    ("worth_a_look", "Worth a look", "👀"),
+    ("stretch", "Stretch band (above 4 yrs)", "🧗"),
+]
+
+
+def _build_messages_for_group(jobs: list[dict], group_title: str, group_icon: str, max_per_msg: int = 10,
+                              by_source: bool = True) -> list[str]:
     """
     Split jobs of a specific category into paginated Telegram-safe HTML message strings.
     """
@@ -128,18 +158,18 @@ def _build_messages_for_group(jobs: list[dict], group_title: str, group_icon: st
         f"📋 {len(jobs)} new listing(s) found\n\n"
     )
 
-    # Group by source
-    by_source: dict[str, list[dict]] = {}
+    # Group by source (ranked buckets keep score order in one section instead)
+    groups: dict[str, list[dict]] = {}
     for job in jobs:
-        src = job.get("source", "Other")
-        by_source.setdefault(src, []).append(job)
+        src = job.get("source", "Other") if by_source else ""
+        groups.setdefault(src, []).append(job)
 
     messages = []
     current_msg = header
     chunk_count = 0
 
-    for source, source_jobs in by_source.items():
-        section_header = f"<b>── {_escape_html(source)} ──</b>\n"
+    for source, source_jobs in groups.items():
+        section_header = f"<b>── {_escape_html(source)} ──</b>\n" if source else ""
         if len(current_msg) + len(section_header) > MAX_TG_MSG_LEN:
             messages.append(current_msg.strip())
             current_msg = section_header
@@ -238,10 +268,22 @@ def send_telegram(jobs: list[dict], config: dict) -> bool:
     tg_config = config.get("notification", {}).get("telegram", {})
     max_per_msg = tg_config.get("max_jobs_per_message", 10)
 
+    all_success = True
+
+    # Ranked digest (rank.py): one message group per bucket, best first.
+    if any("bucket" in j for j in jobs):
+        for bucket, title, icon in BUCKETS:
+            group = [j for j in jobs if j.get("bucket") == bucket]
+            if group:
+                logger.info("Sending '%s' digest (%d jobs)...", title, len(group))
+                msgs = _build_messages_for_group(group, group_title=title, group_icon=icon,
+                                                 max_per_msg=max_per_msg, by_source=False)
+                if not _send_telegram(token, chat_id, msgs):
+                    all_success = False
+        return all_success
+
     company_jobs = [j for j in jobs if _is_company_job(j)]
     platform_jobs = [j for j in jobs if not _is_company_job(j)]
-
-    all_success = True
 
     # 1. Company Career Pages Digest
     if company_jobs:
