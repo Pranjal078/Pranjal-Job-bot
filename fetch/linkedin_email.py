@@ -11,45 +11,21 @@ We parse those emails to extract: title, company, location, URL.
 Setup: Run `python setup_gmail.py` once to authenticate and save token.json.
 """
 
-import asyncio
 import logging
 import os
 import re
-import base64
-import json
-from datetime import datetime, timezone, timedelta
-from email import message_from_bytes
-from email.utils import parsedate_to_datetime
 from bs4 import BeautifulSoup
+
+from fetch.gmail_auth import (
+    extract_html_body as _extract_html_body,
+    get_email_date as _get_email_date,
+    get_gmail_service,
+    search_raw_messages,
+)
 
 logger = logging.getLogger(__name__)
 
-
-def _send_token_expiry_telegram_alert(message: str) -> None:
-    """Send a Telegram alert about Gmail OAuth token issues via Telegram Bot API.
-
-    Uses requests.post directly to ensure immediate, reliable delivery without
-    async event loop overhead.
-    """
-    import requests as req
-    try:
-        token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-        chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
-        if not token or not chat_id:
-            logger.warning("Cannot send token expiry alert — TELEGRAM_BOT_TOKEN/CHAT_ID not set.")
-            return
-
-        url = f"https://api.telegram.org/bot{token}/sendMessage"
-        payload = {
-            "chat_id": chat_id,
-            "text": message,
-            "parse_mode": "HTML",
-        }
-        resp = req.post(url, json=payload, timeout=10)
-        resp.raise_for_status()
-        logger.info("Token expiry Telegram alert sent successfully.")
-    except Exception as e:
-        logger.error("Failed to send token expiry Telegram alert: %s", e)
+LINKEDIN_ALERT_QUERY = "from:jobalerts-noreply@linkedin.com newer_than:8d"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -57,98 +33,21 @@ def _send_token_expiry_telegram_alert(message: str) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _fetch_via_gmail_api(max_emails: int = 20) -> list[dict]:
-    """Fetch LinkedIn job-alert emails using Gmail API."""
+    """Fetch LinkedIn job-alert emails using Gmail API (shared OAuth token)."""
     try:
-        from googleapiclient.discovery import build
-        from google.oauth2.credentials import Credentials
-        from google.auth.transport.requests import Request
-    except ImportError:
-        logger.error("google-api-python-client not installed. Run: pip install -r requirements.txt")
-        return []
-
-    token_path = os.environ.get("GMAIL_TOKEN_PATH", "token.json")
-    creds_path = os.environ.get("GMAIL_CREDENTIALS_PATH", "credentials.json")
-
-    if not os.path.exists(token_path):
-        logger.warning(
-            "Gmail token not found at '%s'. "
-            "Run `python setup_gmail.py` to authenticate. Skipping LinkedIn email parsing.",
-            token_path,
-        )
-        return []
-
-    try:
-        creds = Credentials.from_authorized_user_file(
-            token_path,
-            scopes=["https://www.googleapis.com/auth/gmail.readonly"],
-        )
-
-        # In Google Cloud 'Testing' mode, refresh tokens expire 7 days after creation.
-        # Check token file age to proactively warn at day 5 or 6 before failure occurs.
-        try:
-            token_mtime = datetime.fromtimestamp(os.path.getmtime(token_path), tz=timezone.utc)
-            token_age = datetime.now(timezone.utc) - token_mtime
-            if timedelta(days=5) <= token_age < timedelta(days=7):
-                days_left = max(0, 7 - token_age.days)
-                warn_msg = (
-                    "⚠️ <b>Gmail OAuth Token Expiring Soon</b>\n\n"
-                    f"Your Gmail OAuth credentials were authenticated <b>{token_age.days} days ago</b>.\n"
-                    f"In Google Cloud 'Testing' mode, refresh tokens expire after 7 days (~<b>{days_left} day(s) left</b>).\n\n"
-                    "👉 Re-run <code>python setup_gmail.py</code> on your machine and "
-                    "update the <code>GMAIL_TOKEN_JSON</code> GitHub secret."
-                )
-                logger.warning("Gmail OAuth token is %d days old — sending Telegram alert.", token_age.days)
-                _send_token_expiry_telegram_alert(warn_msg)
-        except Exception as age_err:
-            logger.debug("Could not verify token file age: %s", age_err)
-
-        if creds.expired and creds.refresh_token:
-            logger.info("Gmail OAuth access token expired. Refreshing token...")
-            try:
-                creds.refresh(Request())
-                with open(token_path, "w") as f:
-                    f.write(creds.to_json())
-                logger.info("Gmail OAuth token successfully refreshed.")
-            except Exception as refresh_err:
-                alert_msg = (
-                    "🚨 <b>CRITICAL: Gmail OAuth Token Expired</b>\n\n"
-                    f"Token refresh failed: <code>{refresh_err}</code>\n\n"
-                    "Google Cloud 'Testing' mode refresh tokens expire after 7 days.\n"
-                    "LinkedIn email parsing is <b>disabled</b> until you re-authenticate.\n\n"
-                    "👉 Run <code>python setup_gmail.py</code> on your machine and "
-                    "update the <code>GMAIL_TOKEN_JSON</code> GitHub secret."
-                )
-                logger.error(
-                    "❌ CRITICAL: Gmail OAuth token refresh failed (%s). "
-                    "Google Cloud 'Testing' mode refresh tokens expire after 7 days. "
-                    "Please re-run `venv/bin/python setup_gmail.py` to re-authenticate.",
-                    refresh_err
-                )
-                _send_token_expiry_telegram_alert(alert_msg)
-                raise RuntimeError("Gmail OAuth refresh token expired (Testing mode 7-day limit).")
-
-        service = build("gmail", "v1", credentials=creds)
-
-        # Search for LinkedIn job alert emails (last 8 days to overlap with 7-day filter)
-        query = "from:jobalerts-noreply@linkedin.com newer_than:8d"
-        result = service.users().messages().list(userId="me", q=query, maxResults=max_emails).execute()
-        messages = result.get("messages", [])
-
+        service = get_gmail_service()
+        if service is None:
+            return []
+        # Last 8 days, to overlap with the 7-day age filter
+        messages = search_raw_messages(service, LINKEDIN_ALERT_QUERY, max_results=max_emails)
         if not messages:
             logger.info("LinkedIn email: no job-alert emails found in Gmail.")
             return []
-
         logger.info("LinkedIn email: found %d job-alert email(s)", len(messages))
         all_jobs = []
-        for msg_meta in messages:
-            msg_id = msg_meta["id"]
-            msg = service.users().messages().get(userId="me", id=msg_id, format="raw").execute()
-            raw = base64.urlsafe_b64decode(msg["raw"].encode("UTF-8"))
-            jobs = _parse_linkedin_email(raw)
-            all_jobs.extend(jobs)
-
+        for _msg_id, raw in messages:
+            all_jobs.extend(_parse_linkedin_email(raw))
         return all_jobs
-
     except Exception as e:
         logger.error("Gmail API error: %s", e)
         return []
@@ -217,33 +116,35 @@ _LI_REDIRECT_RE = re.compile(
 )
 
 
-def _extract_html_body(raw_bytes: bytes) -> str:
-    """Extract HTML body from a raw RFC822 email."""
-    msg = message_from_bytes(raw_bytes)
-    html_part = None
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/html":
-                charset = part.get_content_charset() or "utf-8"
-                html_part = part.get_payload(decode=True).decode(charset, errors="replace")
-                break
-    else:
-        if msg.get_content_type() == "text/html":
-            charset = msg.get_content_charset() or "utf-8"
-            html_part = msg.get_payload(decode=True).decode(charset, errors="replace")
-    return html_part or ""
 
+def _company_and_location(anchor, title: str, job_id: str) -> tuple[str, str]:
+    """Company and location from the job card around a title link.
 
-def _get_email_date(raw_bytes: bytes) -> str:
-    """Extract the Date header from a raw email."""
-    msg = message_from_bytes(raw_bytes)
-    date_str = msg.get("Date", "")
-    if date_str:
-        try:
-            return parsedate_to_datetime(date_str).isoformat()
-        except Exception:
-            pass
-    return datetime.now(timezone.utc).isoformat()
+    Current alerts (2026) put "Company · Location" on the line under the title.
+    The card is the nearest parent that has more text than the title and links
+    to no other job.
+    """
+    for parent in anchor.parents:
+        if parent.name in ("body", "html", "[document]"):
+            break
+        other_ids = {
+            m.group(1)
+            for a in parent.find_all("a", href=True)
+            for m in [_LI_JOB_URL_RE.search(a["href"]) or _LI_REDIRECT_RE.search(a["href"])]
+            if m
+        } - {job_id}
+        if other_ids:
+            break
+        strings = [t for t in parent.stripped_strings if t != title]
+        if not strings:
+            continue
+        line = strings[0]
+        if " · " in line:
+            company, _, location = line.partition(" · ")
+            return company.strip()[:100], location.strip()[:100]
+        # Older layout: company and location as separate lines
+        return line[:100], (strings[1][:100] if len(strings) > 1 else "")
+    return "", ""
 
 
 def _parse_linkedin_email(raw_bytes: bytes) -> list[dict]:
@@ -279,7 +180,6 @@ def _parse_linkedin_email(raw_bytes: bytes) -> list[dict]:
         job_id = match.group(1)
         if job_id in seen_job_ids:
             continue
-        seen_job_ids.add(job_id)
 
         # Canonical job URL (no tracking params)
         job_url = f"https://www.linkedin.com/jobs/view/{job_id}"
@@ -294,24 +194,12 @@ def _parse_linkedin_email(raw_bytes: bytes) -> list[dict]:
                 title = title_tag.get_text(strip=True) if title_tag else ""
 
         if not title or len(title) < 3:
+            # Each card links the company logo first, with no text; wait for the
+            # titled link to the same job instead of dropping the job here.
             continue
+        seen_job_ids.add(job_id)
 
-        # Company and location: look for sibling/child text elements
-        company = ""
-        location = ""
-        container = anchor.find_parent(["td", "div", "li", "tr"])
-        if container:
-            # LinkedIn usually puts company then location as separate spans/divs
-            text_nodes = [
-                t.get_text(strip=True)
-                for t in container.find_all(["span", "p", "div"])
-                if t.get_text(strip=True) and t.get_text(strip=True) != title
-            ]
-            # Heuristic: first distinct text = company, second = location
-            if len(text_nodes) >= 1:
-                company = text_nodes[0][:100]
-            if len(text_nodes) >= 2:
-                location = text_nodes[1][:100]
+        company, location = _company_and_location(anchor, title, job_id)
 
         jobs.append({
             "title": title[:200],

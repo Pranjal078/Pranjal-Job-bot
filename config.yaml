@@ -9,9 +9,11 @@ sources:
   weworkremotely: true
   gulf: false             # Set false (abroad roles will be handled by a separate bot)
   wellfound: false        # Stub — API unavailable; set true when/if it returns
-  naukri: true            # Public unauthenticated search
-  indeed: true            # Public India RSS feed
-  iimjobs: true           # Public analytics & consulting RSS/search
+  naukri_email: true      # Naukri job-alert + recruiter emails via Gmail API (see README).
+                          # The old Naukri internal-search-API fetcher was removed (against Naukri's terms).
+  iimjobs_email: true    # iimjobs recommendation mails in Gmail (the iimjobs RSS feed no longer works)
+  indeed_email: true     # Indeed match / job-alert mails in Gmail (Indeed has no public read API)
+  foundit_email: true    # foundit recruiter invites / job-alert mails in Gmail
   company_careers: true
   linkedin_email: true    # Requires Gmail API creds (see README)
 
@@ -23,13 +25,17 @@ sources:
 #   SmartRecruiters: visa, freshworks, wns, swiggy, phonepe
 #   Greenhouse: razorpay
 #   Workable: tiger
+#   Eightfold: hsbc
 #
 # Skipped (no public unauthenticated search API):
-#   HSBC (Eightfold/SuccessFactors), Standard Chartered (Taleo), Goldman Sachs (SSO),
+#   Standard Chartered (Taleo), Goldman Sachs (SSO),
 #   LatentView (WordPress forms), ZS Associates (Jibe), Mu Sigma (email),
 #   EXL Service (DNS/no unauth API), Flipkart/Myntra/Meesho/CRED (closed apps), Zomato (referral only)
 company_targets:
   # Priority 1: Banks / Global Financial Services
+  - name: HSBC
+    type: hsbc            # Eightfold careers API (portal.careers.hsbc.com)
+    enabled: true
   - name: Wells Fargo
     type: wells_fargo
     enabled: true
@@ -139,28 +145,39 @@ filters:
     - IT Consultant
     - FinOps Analyst
     - Data Analyst
+    # AI roles (Lane A)
+    - AI Consultant           # also matches "GenAI Consultant" / "Gen AI Consultant"
+    - GenAI Consultant
+    - AI Solutions Analyst
+    - AI Business Analyst
 
-  # Location filter — focused strictly on India locations and Remote
+  # Location filter — six metros + Remote (India). Ranking order comes from
+  # `location_priority` below (Bengaluru first, then by availability).
   locations:
-    - Remote
-    - remote
-    - India
-    - Gurgaon
-    - Gurugram
-    - NCR
-    - New Delhi
-    - Delhi
-    - Mumbai
-    - Bangalore
     - Bengaluru
-    - Hyderabad
-    - Pune
-    - Chennai
+    - Bangalore
+    - Gurugram
+    - Gurgaon
+    - Delhi            # also matches "New Delhi" / "Delhi NCR"
+    - NCR
     - Noida
-    - Kolkata
+    - Hyderabad
+    - Secunderabad
+    - Pune
+    - Mumbai
+    - Navi Mumbai
+    - Thane
+    - Chennai
+    - Anywhere in India
 
-  # Target experience level in years (~3 years experience)
-  target_experience_years: 3
+  # Remote roles pass only if the location also names one of these countries,
+  # e.g. "Remote, India" passes, "Remote - US" and a bare "Remote" do not.
+  remote_countries:
+    - India
+
+  # Legacy band (used only if the `experience:` block below is removed).
+  experience_min_years: 1
+  experience_max_years: 4
 
   # Compensation floor — flag (not exclude) if listed comp >= this value (in INR LPA equivalent)
   # Set to null to disable comp flagging
@@ -231,6 +248,43 @@ filters:
     - Early Career
     - Student
 
+# --------------- EXPERIENCE GUARDRAIL ---------------
+# core:    the job's band sits inside core_range (1-3, 2-4, 3-4, "2 yrs", "3+").
+# stretch: the band starts at or below max_floor but runs past the core range (2-5, 3-6).
+#          Shown in a separate section, at most daily_cap per run. Set enabled: false to drop them.
+# drop:    starts below the core floor (0-2, 0-3) or above max_floor (4-7, 5+).
+# unknown: no experience stated; kept, minus unknown_penalty points.
+experience:
+  core_range: [1, 4]
+  stretch:
+    enabled: true
+    max_floor: 3
+    daily_cap: 5
+  unknown_penalty: 10
+
+# --------------- LOCATION PRIORITY ---------------
+# Bengaluru stays first. The other weights are seeds from live job counts (19 Dec 2026)
+# and are recomputed every run from the last 28 days of jobs that passed the guardrails.
+location_priority:
+  pinned: Bengaluru
+  seed_weights:
+    Bengaluru: 1.00
+    Delhi NCR: 0.39
+    Hyderabad: 0.31
+    Pune: 0.29
+    Mumbai: 0.18
+    Chennai: 0.16
+    Remote: 0.10
+
+# --------------- RANKING ---------------
+# final = 0.40 fit + 0.20 requirement coverage + 0.15 location + 0.10 target company / recruiter invite
+#       + 0.10 apply path + 0.05 freshness. Jobs below worth_a_look are not sent.
+ranking:
+  thresholds:
+    apply_today: 75
+    worth_a_look: 60
+  extra_target_companies: []
+
 # --------------- NOTIFICATION ---------------
 notification:
   # Primary channel: "telegram" or "email"
@@ -249,6 +303,38 @@ notification:
     from_addr: ""               # e.g. yourname@gmail.com
     to_addr: ""                 # where to send the digest
 
+# --------------- RESUME LANES ---------------
+# Each job is scored against both resume profiles and tagged with the lane
+# that fits better. Replace each `summary` with the highlights of that resume.
+resume_lanes:
+  A:
+    name: AI consulting and FinOps
+    summary: >-
+      Target roles: AI Consultant, GenAI Consultant, AI Solutions Analyst,
+      AI Business Analyst, FinOps Analyst, cloud cost analyst and Cloud
+      Consultant roles, including AI applied to cloud cost and finance.
+      Relevant background: technology consulting at Deloitte India (digital
+      transformation, process automation, IT strategy), Cloud FinOps on AWS
+      and GCP, SQL, Python, Power BI, Tableau, stakeholder management.
+    keywords: [ai, genai, gen ai, generative ai, llm, machine learning, ml, artificial intelligence,
+               agentic, copilot, prompt, nlp, ai solutions, ai consultant, data science, automation,
+               finops, cloud cost, cost optimization, cost optimisation, cloud financial, billing,
+               chargeback, showback, savings plan, reserved instance, aws, gcp, azure, cloud economics,
+               cost analyst, cloud consultant, cloud spend, unit economics, consulting, consultant,
+               strategy, transformation]
+  B:
+    name: Data / Business Analyst
+    summary: >-
+      Target roles: Data Analyst, Business Analyst, BI / Business
+      Intelligence Analyst, Product Analyst and analytics roles. Relevant
+      background: data analytics and BI at Deloitte India (SQL, Python,
+      Power BI, Tableau, Excel), requirements and stakeholder management,
+      banking and FMCG clients.
+    keywords: [data analyst, business analyst, analytics, bi analyst, sql, power bi, tableau, excel,
+               dashboard, dashboards, reporting, bi, business intelligence, product analyst,
+               insights, kpi, kpis, mis, data visualization, data visualisation, brd, frd, uat,
+               requirements, stakeholder]
+
 # --------------- AI SCORING (Gemini) ---------------
 ai_scoring:
   enabled: true
@@ -259,11 +345,21 @@ ai_scoring:
     rule_weight: 0.4                 # Weight for existing rule-based score
     ai_weight: 0.6                   # Weight for Gemini AI score
 
+# --------------- APPLICATION TRACKING ---------------
+# Application confirmation emails ("Thank you for applying", "Your application
+# was sent to ...") are read from Gmail and appended to a Google Sheet.
+# The sheet ID comes from the JOB_PIPELINE_SHEET_ID secret / env var.
+application_tracking:
+  enabled: true
+  sheet_tab: Applications       # created with a header row if missing
+  lookback_days: 8
+  max_emails: 50
+
 # --------------- SCHEDULING ---------------
 schedule:
   # GitHub Actions cron expression (UTC)
-  # 0 6 * * * = 06:00 UTC = 11:30 AM IST
-  cron: "0 6 * * *"
+  # Twice daily: 08:13 and 18:13 IST (set in .github/workflows/daily_job_alert.yml)
+  cron: "43 2,12 * * *"
 
 # --------------- DATABASE ---------------
 database:

@@ -2,8 +2,14 @@
 setup_gmail.py — One-time OAuth2 setup for Gmail API access.
 
 Run this script ONCE locally to authenticate with your Google account
-and generate a token.json file. This token is then used by the bot to
-read your Gmail (specifically LinkedIn job-alert emails) without a password.
+and generate a token.json file. This token is then used by the bot to:
+  • read your Gmail (LinkedIn / Naukri job-alert and recruiter emails,
+    application confirmation emails) — read-only, and
+  • append application rows to your job pipeline Google Sheet
+    (the sheet named by the JOB_PIPELINE_SHEET_ID secret).
+
+If you already have a token.json from before the Sheets feature, re-run this
+script: it notices the missing Sheets scope and asks you to authorize again.
 
 The token is a refresh token — it stays valid until you revoke access
 in your Google account security settings.
@@ -11,7 +17,7 @@ in your Google account security settings.
 Steps:
   1. Go to https://console.cloud.google.com/
   2. Create a project (or use existing)
-  3. Enable "Gmail API"
+  3. Enable "Gmail API" and "Google Sheets API"
   4. Create OAuth2 credentials (Desktop app type)
   5. Download credentials.json to this project folder
   6. Run: python setup_gmail.py
@@ -24,6 +30,23 @@ import json
 import os
 import sys
 from pathlib import Path
+
+SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/spreadsheets",
+]
+
+
+def missing_scopes(token_path: str, required: list[str] = SCOPES) -> list[str]:
+    """Return the required scopes that the saved token was not granted."""
+    try:
+        with open(token_path, "r", encoding="utf-8") as f:
+            granted = json.load(f).get("scopes") or []
+    except Exception:
+        return list(required)
+    if isinstance(granted, str):
+        granted = granted.split()
+    return [s for s in required if s not in granted]
 
 
 def setup_gmail_auth(
@@ -39,23 +62,31 @@ def setup_gmail_auth(
         print("ERROR: Missing dependencies. Run: pip install -r requirements.txt")
         sys.exit(1)
 
-    SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
-
     creds = None
 
-    # Check for existing valid token
-    if Path(token_path).exists():
+    # Check for existing valid token (only reusable if it already has every scope)
+    missing = missing_scopes(token_path) if Path(token_path).exists() else []
+    if missing:
+        print("🔑 Existing token is missing scope(s):")
+        for scope in missing:
+            print(f"     {scope}")
+        print("   Re-authorizing to add them...")
+    if Path(token_path).exists() and not missing:
         creds = Credentials.from_authorized_user_file(token_path, SCOPES)
         if creds and creds.valid:
             print(f"✅ Existing token at '{token_path}' is still valid. Nothing to do.")
             return
         if creds and creds.expired and creds.refresh_token:
             print("🔄 Token expired — refreshing...")
-            creds.refresh(Request())
-            with open(token_path, "w") as f:
-                f.write(creds.to_json())
-            print(f"✅ Token refreshed and saved to '{token_path}'.")
-            return
+            try:
+                creds.refresh(Request())
+                with open(token_path, "w") as f:
+                    f.write(creds.to_json())
+                print(f"✅ Token refreshed and saved to '{token_path}'.")
+                return
+            except Exception as e:
+                # Testing-mode refresh tokens die after 7 days: sign in again instead of crashing.
+                print(f"⚠️  Refresh failed ({e}) — signing in again...")
 
     # Need fresh auth
     if not Path(credentials_path).exists():
@@ -65,7 +96,7 @@ ERROR: credentials.json not found at '{credentials_path}'.
 To get it:
   1. Go to https://console.cloud.google.com/
   2. Select your project (or create one)
-  3. Go to APIs & Services → Enable APIs → search "Gmail API" → Enable
+  3. Go to APIs & Services → Enable APIs → enable "Gmail API" and "Google Sheets API"
   4. Go to APIs & Services → Credentials
   5. Click "Create Credentials" → "OAuth client ID"
   6. Application type: "Desktop app" → Create
@@ -75,7 +106,8 @@ To get it:
         sys.exit(1)
 
     print("🌐 Opening browser for Google OAuth2 authorization...")
-    print("   You will be asked to sign in and grant Gmail read-only access.")
+    print("   You will be asked to sign in and grant Gmail read-only access")
+    print("   and Google Sheets access (to log applications to your pipeline sheet).")
     print()
 
     flow = InstalledAppFlow.from_client_secrets_file(credentials_path, SCOPES)
@@ -96,7 +128,8 @@ Next steps:
       4. The workflow will write it to disk before running the bot.
       See README.md for the full GitHub Actions setup guide.
 
-⚠️  Keep token.json private — it grants read access to your Gmail.
+⚠️  Keep token.json private — it grants read access to your Gmail
+    and edit access to your Google Sheets.
     It is already listed in .gitignore.
 """)
 

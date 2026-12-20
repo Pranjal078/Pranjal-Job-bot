@@ -89,12 +89,12 @@ class TestBuildPrompt:
         assert "Citi" in prompt
 
     def test_truncates_long_description(self):
-        job = _make_job(description="x" * 3000)
+        job = _make_job(description="x" * 6000)
         prompt = _build_prompt(job)
         assert "..." in prompt
-        # Should be truncated to ~1500 chars + "..."
+        # Should be truncated to ~4000 chars + "..." (full JDs are used for requirement matching)
         desc_part = prompt.split("Description: ")[1].split("\n---")[0].strip()
-        assert len(desc_part) <= 1510
+        assert len(desc_part) <= 4010
 
 
 # ─────────────────────────────────────────────────────────────────────────────

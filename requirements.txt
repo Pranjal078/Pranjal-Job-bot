@@ -30,6 +30,9 @@ python-dateutil==2.9.0.post0
 # Environment variables
 python-dotenv==1.0.1
 
+# Resume PDF reading (bootstrap.py only)
+pypdf>=4.0
+
 # Gemini AI scoring
 google-generativeai>=0.8.0
 
